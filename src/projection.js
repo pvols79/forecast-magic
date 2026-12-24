@@ -1,3 +1,4 @@
+import { satisfiedProjections } from './recurringMatch.js';
 import { format, lastDayOfMonth } from 'date-fns';
 import { isUnreflectedTransaction } from './transactionBalance.js';
 
@@ -22,22 +23,6 @@ const eventAffectsSelectedAccount = (event, selectedAccount) => {
   return false;
 };
 
-const removeSatisfiedRecurringProjections = (events) => {
-  const satisfiedRecurringOccurrences = new Set(
-    events
-      .filter(event => event.type !== 'recurring-projected' && event.recurringId != null)
-      .map(event => `${event.recurringId}:${event.date}:${event.accountKey}`)
-  );
-
-  return events.filter(event => {
-    if (event.type !== 'recurring-projected' || event.recurringId == null) return true;
-    return !satisfiedRecurringOccurrences.has(`${event.recurringId}:${event.date}:${event.accountKey}`);
-  });
-};
-
-// Explicit pending placeholders assigned to synced accounts do not alter the
-// bank-supplied balance. They remain adjustments until their imported match is
-// retained and the placeholder is removed through Duplicate Review.
 const isOpeningAdjustment = (event, anchorDate) =>
   event.date <= anchorDate && (
     event.type === 'recurring-projected'
@@ -61,8 +46,11 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
   projectionEndDate.setUTCMonth(projectionStartDate.getUTCMonth() + projectionHorizonMonths);
   if (options.endDate) projectionEndDate.setTime(new Date(`${options.endDate}T00:00:00Z`).getTime());
 
-  const selectedApiEvents = cashFlowEvents
-    .filter(event => eventAffectsSelectedAccount(event, selectedAccount))
+  const accountEvents = cashFlowEvents.filter(event => eventAffectsSelectedAccount(event, selectedAccount));
+  const satisfied = satisfiedProjections(accountEvents);
+  const selectedApiEvents = accountEvents
+    .filter(event => !satisfied.has(event))
+    .filter(event => !(event.date <= anchorDate && event.balanceInference === 'observed-balance-change'))
     .filter(event => event.date <= getUTCDateString(projectionEndDate))
     .filter(event => event.type === 'recurring-projected'
       || isUnreflectedTransaction(event)
@@ -78,21 +66,19 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
     event => isOpeningAdjustment(event, anchorDate)
   );
   const openingAdjustmentTotal = openingAdjustmentEvents
-    .reduce((sum, event) => sum + parseFloat(event.amount), 0);
+    .reduce((sum, event) => sum + Math.round(event.amount * 100), 0) / 100;
   const historicalMissedEvents = getOpeningAdjustmentEvents(
     selectedApiEvents,
     event => event.type === 'recurring-projected' && event.date <= anchorDate
   );
-  const projectedTransactions = removeSatisfiedRecurringProjections([
-    ...selectedApiEvents.filter(event => !isOpeningAdjustment(event, anchorDate)),
-  ]);
+  const projectedTransactions = selectedApiEvents.filter(event => !isOpeningAdjustment(event, anchorDate));
 
   projectedTransactions.sort((a, b) => new Date(a.date) - new Date(b.date));
 
   const dailyBalances = [];
   const negativeBalanceAlerts = [];
   const syncedAccountBalance = parseFloat(selectedAccount.balance);
-  const startingBalance = syncedAccountBalance + openingAdjustmentTotal;
+  const startingBalance = Math.round((syncedAccountBalance + openingAdjustmentTotal) * 100) / 100;
   const openingBalance = {
     date: anchorDate,
     syncedAccountBalance,
@@ -136,7 +122,7 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
     const todaysTransactions = projectedTransactions.filter(t => t.date === dateStr);
 
     todaysTransactions.forEach(t => {
-        currentBalance += parseFloat(t.amount);
+        currentBalance = (Math.round(currentBalance * 100) + Math.round(t.amount * 100)) / 100;
         monthlyChange += parseFloat(t.amount);
         if (parseFloat(t.amount) > 0) {
           monthlyCredit += parseFloat(t.amount);
@@ -169,18 +155,18 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
   const anchorDateEvents = projectedTransactions.filter(event => event.date === anchorDate);
   openingBalance.anchorDateEvents = anchorDateEvents;
   openingBalance.anchorDateEventTotal = anchorDateEvents
-    .reduce((sum, event) => sum + parseFloat(event.amount), 0);
+    .reduce((sum, event) => sum + Math.round(event.amount * 100), 0) / 100;
   openingBalance.projectedLedgerBalance = dailyBalances[0]?.balance ?? startingBalance;
 
   const openingSet = new Set(openingAdjustmentEvents);
   const projectedSet = new Set(projectedTransactions);
-  const selectedSet = new Set(selectedApiEvents);
+
   const eventDecisions = cashFlowEvents.filter(event => eventAffectsSelectedAccount(event, selectedAccount))
     .map(event => ({
       ...event,
       modelTreatment: openingSet.has(event) ? 'opening'
         : projectedSet.has(event) ? 'projected'
-          : selectedSet.has(event) ? 'recurring-satisfied'
+          : satisfied.has(event) ? 'recurring-satisfied'
             : event.date > getUTCDateString(projectionEndDate) ? 'outside-horizon' : 'included-in-bank',
       todayImpact: openingSet.has(event) || (projectedSet.has(event) && event.date === anchorDate)
         ? Number(event.amount) : 0,

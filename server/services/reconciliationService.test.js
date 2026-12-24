@@ -19,14 +19,16 @@ const makeService = () => {
 };
 
 describe('persistent reconciliation workflow', () => {
-  it('uploads originals idempotently, requires review, reads all LM pages and saves an immutable result without LM writes', async () => {
+  it('uploads originals idempotently, runs without review, reads all LM pages and saves an immutable result without LM writes', async () => {
     const { service, lunchMoney } = makeService();
     const session = service.create('plaid:1');
     const uploaded = await service.upload(session.id, 'capital_one', 'bank.csv', Buffer.from(csv));
     const same = await service.upload(session.id, 'capital_one', 'bank-again.csv', Buffer.from(csv));
     expect(same.id).toBe(uploaded.id);
     expect(service.repository.getEvidence(session.id, uploaded.id, true).content.toString()).toBe(csv);
-    await expect(service.run(session.id, '2026-11-26')).rejects.toThrow(/Review and confirm/);
+    const automatic = await service.run(session.id, '2026-11-26');
+    expect(automatic.latestRun.result.reconciliation).toBe('reconciled');
+    expect(automatic.evidence[0].reviewedAt).toBeFalsy();
     service.review(session.id, uploaded.id, { ...uploaded.extraction, useDocument: true, confirmed: true });
     const completed = await service.run(session.id, '2026-11-26');
     expect(completed.latestRun.result.reconciliation).toBe('reconciled');
@@ -89,5 +91,43 @@ describe('bank-level LM snapshot normalization', () => {
     const clearance = { accountKey: 'plaid:1', transactionId: '1', snapshot: { date: raw.date, amountCents: -1234, source: 'api' } };
     expect(reconciliationLedger([raw], 'plaid:1', new Map([[1, 'n8n_proc']]), [clearance]).transactions[0].effectiveStatus).toBe('cleared');
     expect(() => reconciliationLedger([raw, { ...raw, amount: '99' }], 'plaid:1', new Map(), [])).toThrow(/changed while pages/);
+  });
+});
+
+describe('automatic evidence pass', () => {
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 0]);
+  const bank = 'Account Number,Transaction Date,Transaction Description,Transaction Type,Transaction Amount,Balance\n1234,11/21/26,Salary,Credit,2000,3000\n1234,11/20/26,VENMO PAYMENT,Debit,12.34,1000\n';
+  it('uses mixed files immediately and separates posted, supporting and provisional totals', async () => {
+    const { service } = makeService();
+    const { id } = service.create('plaid:1');
+    service.ocr = async () => 'Pending Oura Purchase -$6.57\nPending TOP GOLF Refund +$34.29\nDutch Bros Purchase -$60.00 $22,942.77';
+    await service.upload(id, 'auto', 'Screenshot 2026-11-22.png', png);
+    await service.upload(id, 'auto', 'one.csv', Buffer.from(bank));
+    await service.upload(id, 'auto', 'two.csv', Buffer.from('ID,Datetime,Type,Status,To,Amount (total),Funding Source\n123,2026-11-20T12:00:00,Payment,Complete,Coffee Shop,-$12.34,Discover *5678\n'));
+    const { result } = (await service.run(id, '2026-11-26')).latestRun;
+    expect(result.stats.bankMatched.count).toBe(2);
+    expect(result.venmoEvidence[0].disposition).toBe('supporting_candidate');
+    expect(result.pendingEvidence).toHaveLength(2);
+    expect(result.pendingEvidence[0].date).toBe('2026-11-22');
+    expect(result.balanceCheck.pendingNetCents).toBe(2772);
+    expect(result.balanceCheck.exports[0]).toMatchObject({ status: 'consistent', openingCents: 101234, closingCents: 300000, differenceCents: -200000 });
+  });
+  it('flags breaks in the bank running balance', async () => {
+    const { service } = makeService();
+    const { id } = service.create('plaid:1');
+    await service.upload(id, 'auto', 'bank.csv', Buffer.from(bank.replace('3000', '3001')));
+    const { result } = (await service.run(id, '2026-11-26')).latestRun;
+    expect(result.completeness).toBe('incomplete');
+    expect(result.balanceCheck.exports[0].brokenLines).toEqual([2]);
+  });
+  it('returns an incomplete report when only unreadable screenshots are supplied', async () => {
+    const { service } = makeService();
+    service.ocr = async () => { throw new Error('Reader unavailable'); };
+    const { id } = service.create('plaid:1');
+    await service.upload(id, 'auto', 'pending.png', png);
+    const { result } = (await service.run(id, '2026-11-26')).latestRun;
+    expect(result.reconciliation).toBe('needs_review');
+    expect(result.limitations.join(' ')).toContain('Reader unavailable');
+    expect(result.bankToLm).toBe('unavailable');
   });
 });

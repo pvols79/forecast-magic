@@ -37,6 +37,7 @@ const hydrateFund = (db, row) => {
     anchorDay: row.anchor_day == null ? null : Number(row.anchor_day),
     rolloverMode: row.rollover_mode,
     rolloverCapCents: row.rollover_cap_cents == null ? null : Number(row.rollover_cap_cents),
+    allocationEndDate: row.allocation_end_date,
     targetCents: row.target_cents == null ? null : Number(row.target_cents),
     householdVisible: toBoolean(row.household_visible),
     active: toBoolean(row.active),
@@ -109,7 +110,7 @@ const normalizeInput = input => {
     : input.periodType;
   const rolloverMode = fundType === 'sinking'
     ? 'full'
-    : periodType === 'all-time' ? 'none' : (input.rolloverMode || 'none');
+    : periodType === 'all-time' ? 'none' : (input.rolloverMode || 'full');
 
   return {
     accountKey: String(input.accountKey),
@@ -124,6 +125,7 @@ const normalizeInput = input => {
     anchorDay: ['monthly', 'quarterly', 'yearly'].includes(periodType) ? Number(input.anchorDay ?? 1) : null,
     rolloverMode,
     rolloverCapCents: rolloverMode === 'capped' ? Number(input.rolloverCapCents ?? 0) : null,
+    allocationEndDate: input.allocationEndDate || null,
     targetCents: input.targetCents == null || input.targetCents === '' ? null : Number(input.targetCents),
     householdVisible: input.householdVisible ? 1 : 0,
     active: input.active === false ? 0 : 1,
@@ -147,6 +149,11 @@ const validateInput = fund => {
   if (fund.fundType === 'sinking' && fund.allocationMode === 'scheduled' && fund.periodType === 'all-time') throw new Error('Automatic Sinking allocations require a recurring period.');
   if (!['none', 'full', 'capped'].includes(fund.rolloverMode)) throw new Error('Unsupported rollover mode.');
   if (fund.rolloverMode === 'capped' && (!Number.isInteger(fund.rolloverCapCents) || fund.rolloverCapCents < 0)) throw new Error('A non-negative rollover cap is required.');
+  if (fund.allocationEndDate && (!/^\d{4}-\d{2}-\d{2}$/.test(fund.allocationEndDate)
+    || !Number.isFinite(Date.parse(fund.allocationEndDate))
+    || new Date(fund.allocationEndDate).toISOString().slice(0, 10) !== fund.allocationEndDate)) {
+    throw new Error('Invalid allocation end date.');
+  }
   if (fund.targetCents != null && (!Number.isInteger(fund.targetCents) || fund.targetCents < 0)) throw new Error('Target must be a non-negative amount.');
   if (fund.categoryIds.some(id => !Number.isInteger(id))) throw new Error('Category IDs must be integers.');
   if (fund.tagIds.some(id => !Number.isInteger(id) || id <= 0)) throw new Error('Tag IDs must be positive integers.');
@@ -206,13 +213,13 @@ export class OperationalFundRepository {
           account_key, name, fund_type, allocation_mode, allocation_cents,
           initial_balance_cents, period_type, weekly_start_day,
           anchor_month, anchor_day, rollover_mode, rollover_cap_cents,
-          target_cents, household_visible, active, created_on, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          allocation_end_date, target_cents, household_visible, active, created_on, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         fund.accountKey, fund.name, fund.fundType, fund.allocationMode,
         fund.allocationCents, fund.initialBalanceCents, fund.periodType,
         fund.weeklyStartDay, fund.anchorMonth, fund.anchorDay, fund.rolloverMode,
-        fund.rolloverCapCents, fund.targetCents, fund.householdVisible, fund.active, fund.createdOn,
+        fund.rolloverCapCents, fund.allocationEndDate, fund.targetCents, fund.householdVisible, fund.active, fund.createdOn,
         now, now
       );
       const id = Number(result.lastInsertRowid);
@@ -253,14 +260,14 @@ export class OperationalFundRepository {
           account_key = ?, name = ?, fund_type = ?, allocation_mode = ?,
           allocation_cents = ?, initial_balance_cents = ?, period_type = ?,
           weekly_start_day = ?, anchor_month = ?, anchor_day = ?, rollover_mode = ?,
-          rollover_cap_cents = ?, target_cents = ?, household_visible = ?, active = ?,
+          rollover_cap_cents = ?, allocation_end_date = ?, target_cents = ?, household_visible = ?, active = ?,
           created_on = ?, updated_at = ?
         WHERE id = ?
       `).run(
         fund.accountKey, fund.name, fund.fundType, fund.allocationMode,
         fund.allocationCents, fund.initialBalanceCents, fund.periodType,
         fund.weeklyStartDay, fund.anchorMonth, fund.anchorDay, fund.rolloverMode,
-        fund.rolloverCapCents, fund.targetCents, fund.householdVisible, fund.active,
+        fund.rolloverCapCents, fund.allocationEndDate, fund.targetCents, fund.householdVisible, fund.active,
         fund.createdOn,
         new Date().toISOString(), id
       );

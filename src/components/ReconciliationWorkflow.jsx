@@ -20,7 +20,7 @@ const EvidenceReview = ({ file, sessionId, onClose, onSave, busy }) => {
   const updateRow = (key, values) => setReview(current => ({ ...current, confirmed: false, rows: current.rows.map(row => row.key === key ? { ...row, ...values } : row) }));
   const relevant = review.rows.filter(row => row.relevant);
   return <Drawer isOpen onClose={onClose} size="full"><DrawerOverlay /><DrawerContent><DrawerCloseButton /><DrawerHeader>
-    Review evidence · {file.filename}<Text fontSize="sm" color="gray.500">{kindName[file.kind]} · originals are retained unchanged</Text>
+    Inspect or edit · {file.filename}<Text fontSize="sm" color="gray.500">{kindName[file.kind]} · originals are retained unchanged</Text>
   </DrawerHeader><DrawerBody>
     <VStack align="stretch" spacing={4}>
       <Checkbox isChecked={review.useDocument !== false} onChange={event => setReview({ ...review, useDocument: event.target.checked, confirmed: false })}>Use this document in the reconciliation</Checkbox>
@@ -71,6 +71,9 @@ const ReconciliationResults = ({ run, onDecisions, busy }) => {
   const [category, setCategory] = useState('all');
   const bankByKey = new Map(result.bankRows.map(row => [row.key, row]));
   const lmById = new Map(result.lmRows.map(row => [row.transactionId, row]));
+  const represented = new Set(result.pendingEvidence.filter(row => row.disposition === 'represented_pending').flatMap(row => row.transactionIds));
+  const unsupported = result.lmRows.filter(row => row.effectiveStatus === 'pending' && row.date <= result.anchorDate &&
+    ['pending_unmatched', 'boundary'].includes(row.disposition) && !represented.has(row.transactionId));
   const exceptions = result.findings.filter(finding => category === 'all' || finding.category === category);
   const matchingBank = bankByKey.get(manual.bankKey);
   const exportReport = () => {
@@ -85,6 +88,28 @@ const ReconciliationResults = ({ run, onDecisions, busy }) => {
       <Text fontSize="sm">{result.findings.length} concerns to review, including pending activity. Pending concerns do not by themselves mean a bank-posted transaction is missing.</Text>
     </Box></Alert>
     <HStack justify="space-between" flexWrap="wrap"><Text fontSize="sm">Saved {new Date(run.completedAt).toLocaleString()} · LM queried {result.queriedRange.startDate} – {result.queriedRange.endDate}, including 5-day padding</Text><Button size="sm" variant="outline" onClick={exportReport}>Download report</Button></HStack>
+    {result.balanceCheck && <Box borderWidth="1px" rounded="md" p={3}>
+      <Heading size="sm" mb={2}>Balance checks</Heading>
+      <Text>LM synced balance {result.balanceCheck.syncedCents == null ? 'unavailable' : money(result.balanceCheck.syncedCents)}</Text>
+      {result.balanceCheck.exports.map((check, i) => <Box key={i} mt={2}>
+        <Text fontWeight="semibold">{check.filename} · {check.status === 'unavailable' ? 'Running balances unavailable' : check.status}</Text>
+        {check.closingCents != null && <Text>Implied opening {money(check.openingCents)} · Posted through {check.endDate} {money(check.closingCents)}
+          {check.differenceCents != null && <Badge ml={2} colorScheme={check.differenceCents ? 'orange' : 'green'}>LM minus bank {money(check.differenceCents)}</Badge>}</Text>}
+      </Box>)}
+      {!!result.pendingEvidence.length && <Text mt={2}>Screenshot net {money(result.balanceCheck.pendingNetCents)} · provisional across uploaded images</Text>}
+    </Box>}
+    {!!result.pendingEvidence.length && <Box as="details"><Box as="summary" cursor="pointer" fontWeight="semibold">Screenshot activity ({result.pendingEvidence.length})</Box>
+      <Text fontSize="sm">Undated rows use the filename date or run date for matching. Check the original if a row looks wrong.</Text>
+      {result.pendingEvidence.map(row => <Text key={row.key} fontSize="sm">{row.filename} · line {row.sourceRow} · {row.date} · {row.description} · {money(row.amountCents)} · {dispositionLabel(row.disposition)} {row.transactionIds.map(id => `LM #${id}`).join(', ')}</Text>)}
+    </Box>}
+    {!!unsupported.length && <Box as="details"><Box as="summary" cursor="pointer" fontWeight="semibold">Pending LM entries without a confirmed bank or screenshot match ({unsupported.length})</Box>
+      <Text fontSize="sm">Boundary entries fall outside export coverage. Missing evidence alone cannot establish a duplicate.</Text>
+      {unsupported.map(row => <Text key={row.transactionId} fontSize="sm">LM #{row.transactionId} · {row.date} · {row.payee} · {money(row.amountCents)} · {row.source} · {dispositionLabel(row.disposition)}</Text>)}
+    </Box>}
+    {!!result.venmoEvidence?.length && <Box as="details"><Box as="summary" cursor="pointer" fontWeight="semibold">Venmo supporting payments ({result.venmoEvidence.length})</Box>
+      <Text fontSize="sm">Possible connections by date and amount. Card funding is unverified. Payments never increase posted totals.</Text>
+      {result.venmoEvidence.map(row => <Text key={row.key} fontSize="sm">{row.date} · {row.counterparty || row.description} · {money(row.amountCents)} · {row.amountCents < 0 ? row.fundingSource : row.destination} · {dispositionLabel(row.disposition)} · LM candidates {row.transactionIds.join(', ') || 'none'}</Text>)}
+    </Box>}
     <AccountingTable result={result} />
     <Text fontSize="sm">Counts and cent totals checked: {result.countsAndAmountsVerified ? 'Passed' : 'Not verified'} · {result.sourceSnapshot.uniqueRawRecordCount} unique LM records fetched across all pages; {result.sourceSnapshot.accountingRecordCount} accounting records after split/group handling.</Text>
     <Text fontSize="sm" color="gray.500">{result.balanceNote}</Text>
@@ -112,7 +137,7 @@ const ReconciliationResults = ({ run, onDecisions, busy }) => {
     <Box as="details"><Box as="summary" cursor="pointer" fontWeight="semibold">Evidence coverage, overlap handling, and exclusions</Box>
       {result.coverage.map(row => <Text key={row.evidenceId} fontSize="sm">{row.filename}: {row.startDate} – {row.endDate}</Text>)}
       <Text fontSize="sm">{result.overlapHandling.excludedDuplicateRows} repeated rows across bank exports consolidated. {result.overlapHandling.policy}</Text>
-      {result.evidenceManifest.map(file => <Box key={file.id} mt={2}><Text fontSize="sm">{file.filename} · {file.included ? 'Included' : `Excluded: ${file.exclusionReason}`} · reviewed {new Date(file.reviewedAt).toLocaleString()}</Text><Text fontSize="xs" overflowWrap="anywhere">SHA-256: {file.sha256}</Text>{file.excludedRows.map((row, index) => <Text key={index} fontSize="xs">Line {row.sourceRow}: {row.description} · excluded: {row.reason}</Text>)}</Box>)}
+      {result.evidenceManifest.map(file => <Box key={file.id} mt={2}><Text fontSize="sm">{file.filename} · {file.included ? 'Included' : `Excluded: ${file.exclusionReason}`} · {file.reviewedAt ? 'Reviewed ' + new Date(file.reviewedAt).toLocaleString() : 'Automatic'}</Text><Text fontSize="xs" overflowWrap="anywhere">SHA-256: {file.sha256}</Text>{file.excludedRows.map((row, index) => <Text key={index} fontSize="xs">Line {row.sourceRow}: {row.description} · excluded: {row.reason}</Text>)}</Box>)}
       <Text fontSize="sm">{result.sourceSnapshot.splitAndGroupPolicy}</Text>
       {result.sourceSnapshot.structuralRecords.map(row => <Text key={row.transactionId} fontSize="xs">LM #{row.transactionId}: {dispositionLabel(row.disposition)} · {row.reason}</Text>)}
     </Box>
@@ -125,7 +150,6 @@ const ReconciliationWorkflow = ({ accountKey }) => {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const [kind, setKind] = useState('capital_one');
   const [reviewing, setReviewing] = useState(null);
   const fileInput = useRef(null);
   const bg = useColorModeValue('white', 'gray.700');
@@ -139,15 +163,30 @@ const ReconciliationWorkflow = ({ accountKey }) => {
   const start = async () => { setBusy('Starting session'); setError(''); try { setSession(await createReconciliationSession(accountKey)); } catch (err) { setError(getApiErrorMessage(err)); } finally { setBusy(''); } };
   const upload = async event => {
     const files = [...event.target.files]; event.target.value = ''; if (!files.length) return;
-    setError('');
+    setBusy('Preparing evidence'); setError('');
+    const errors = [];
     try {
-      const current = session || await createReconciliationSession(accountKey); setSession(current);
+      const current = session || await createReconciliationSession(accountKey);
+      setSession(current);
       for (const file of files) {
-        setBusy(`Reading ${file.name}${kind === 'pending' ? ' · screenshot extraction may take up to 30 seconds' : ''}`);
-        await uploadReconciliationEvidence(current.id, kind, file);
+        setBusy(`Reading ${file.name}`);
+        try { await uploadReconciliationEvidence(current.id, 'auto', file); }
+        catch (err) { errors.push(`${file.name} skipped. ${getApiErrorMessage(err)}`); }
       }
-    } catch (err) { setError(getApiErrorMessage(err)); }
-    finally { try { setSession(await getReconciliationSession(accountKey)); } catch { /* Preserve the original upload error. */ } setBusy(''); }
+      if (errors.length < files.length) {
+        setBusy('Checking balances and matching Lunch Money transactions');
+        setSession(await runReconciliation(current.id, current.decisions || []));
+      }
+    } catch (err) {
+      errors.push(getApiErrorMessage(err));
+      try { setSession(await getReconciliationSession(accountKey)); } catch { setSession(null); }
+    } finally { setError(errors.join(' ')); setBusy(''); }
+  };
+  const inspect = file => {
+    const manifest = session.latestRun?.result.evidenceManifest.find(item => item.id === file.id);
+    const defaults = new Map(manifest?.automaticRows?.map(row => [row.key, row]));
+    const rows = file.extraction.rows.map(row => ({ ...row, exclusionReason: row.relevant ? '' : row.issue || (row.amountCents === 0 ? 'Zero amount' : ''), ...defaults.get(row.key) }));
+    setReviewing({ ...file, extraction: { ...file.extraction, rows } });
   };
   const saveReview = async review => {
     setBusy('Saving evidence review'); setError('');
@@ -162,15 +201,15 @@ const ReconciliationWorkflow = ({ accountKey }) => {
     finally { setBusy(''); }
   };
   return <Box bg={bg} borderWidth="1px" borderRadius="md" p={{ base: 4, lg: 5 }}>
-    <HStack justify="space-between" flexWrap="wrap" gap={3}><Box><Heading size="md">Reconciliation</Heading><Text fontSize="sm" color="gray.500">Upload evidence, review it, then reconcile the selected account in both directions.</Text></Box><Button variant="outline" size="sm" isDisabled={Boolean(busy)} onClick={start}>New reconciliation</Button></HStack>
+    <HStack justify="space-between" flexWrap="wrap" gap={3}><Box><Heading size="md">Reconciliation</Heading><Text fontSize="sm" color="gray.500">Select all files together. Matching starts automatically. You can correct evidence and rerun at any time.</Text></Box><Button variant="outline" size="sm" isDisabled={Boolean(busy)} onClick={start}>New reconciliation</Button></HStack>
     {error && <Alert status="error" mt={3}><AlertIcon />{error}</Alert>}
     {busy && <HStack mt={3}><Spinner size="sm" /><Text fontSize="sm">{busy}</Text></HStack>}
     {loading ? <Spinner mt={4} /> : <VStack align="stretch" spacing={4} mt={4}>
-      <Box><Heading size="sm">1. Add supporting evidence</Heading><Text fontSize="sm" color="gray.500" mt={1}>Capital One and Venmo CSV exports; pending-charge screenshots in PNG or JPEG. Files stay in this installation. Evidence and runs are saved with this account.</Text>
-        <HStack mt={3} flexWrap="wrap"><Select aria-label="Evidence type" value={kind} onChange={event => setKind(event.target.value)} w="auto" maxW="100%">{Object.entries(kindName).map(([value, name]) => <option key={value} value={value}>{name}</option>)}</Select><Button isDisabled={Boolean(busy)} onClick={() => fileInput.current.click()}>Upload files</Button><input ref={fileInput} type="file" aria-label="Supporting evidence files" accept={kind === 'pending' ? 'image/png,image/jpeg' : '.csv,text/csv'} multiple hidden onChange={upload} /></HStack>
+      <Box><Heading size="sm">Add supporting evidence</Heading><Text fontSize="sm" color="gray.500" mt={1}>Capital One and Venmo CSV exports; pending-charge screenshots in PNG or JPEG. Files stay in this installation. Evidence and runs are saved with this account.</Text>
+        <HStack mt={3} flexWrap="wrap"><Button isDisabled={Boolean(busy)} onClick={() => fileInput.current.click()}>Upload and reconcile</Button><input ref={fileInput} type="file" aria-label="Supporting evidence files" accept=".csv,text/csv,image/png,image/jpeg" multiple hidden onChange={upload} /></HStack>
       </Box>
-      {session?.evidence.length > 0 && <Box><Heading size="sm">2. Review the evidence</Heading><Box overflowX="auto"><Table size="sm"><Thead><Tr><Th>Document</Th><Th>Source</Th><Th>Review</Th><Th /></Tr></Thead><Tbody>{session.evidence.map(file => <Tr key={file.id}><Td>{file.filename}</Td><Td>{kindName[file.kind]}</Td><Td><Badge colorScheme={file.reviewedAt ? 'green' : 'orange'}>{file.reviewedAt ? file.review.useDocument === false ? 'Excluded' : 'Reviewed' : 'Needs review'}</Badge></Td><Td><Button size="sm" isDisabled={Boolean(busy)} onClick={() => setReviewing(file)}>Review evidence</Button></Td></Tr>)}</Tbody></Table></Box></Box>}
-      <HStack justify="space-between" flexWrap="wrap" gap={3}><Box><Heading size="sm">3. Run reconciliation</Heading><Text fontSize="sm" color="gray.500">Every included bank row and LM record is classified. No LM transactions are changed.</Text></Box><Button colorScheme="blue" isLoading={Boolean(busy)} isDisabled={!session?.evidence.length || session.evidence.some(file => !file.reviewedAt)} onClick={() => run()}>Reconcile now</Button></HStack>
+      {session?.evidence.length > 0 && <Box><Heading size="sm">Saved evidence</Heading><Box overflowX="auto"><Table size="sm"><Thead><Tr><Th>Document</Th><Th>Source</Th><Th>Review</Th><Th /></Tr></Thead><Tbody>{session.evidence.map(file => <Tr key={file.id}><Td>{file.filename}</Td><Td>{kindName[file.kind]}</Td><Td><Badge colorScheme={file.reviewedAt ? 'green' : 'blue'}>{file.reviewedAt ? file.review.useDocument === false ? 'Excluded' : 'Reviewed' : 'Automatic'}</Badge></Td><Td><Button size="sm" isDisabled={Boolean(busy)} onClick={() => inspect(file)}>Inspect or edit</Button></Td></Tr>)}</Tbody></Table></Box></Box>}
+      <HStack justify="space-between" flexWrap="wrap" gap={3}><Box><Heading size="sm">Check against Lunch Money</Heading><Text fontSize="sm" color="gray.500">Every included bank row and LM record is classified. No LM transactions are changed.</Text></Box><Button colorScheme="blue" isLoading={Boolean(busy)} isDisabled={!session?.evidence.length} onClick={() => run()}>Run again</Button></HStack>
       {session?.latestRun && <ReconciliationResults key={session.latestRun.id} run={session.latestRun} busy={Boolean(busy)} onDecisions={decision => run([...(session.decisions || []), decision])} />}
     </VStack>}
     {reviewing && <><EvidenceReview key={reviewing.id} file={reviewing} sessionId={session.id} onClose={() => setReviewing(null)} onSave={saveReview} busy={Boolean(busy)} />{error && <Alert status="error" position="fixed" bottom={20} left="5%" w="90%" zIndex={1500}><AlertIcon />{error}</Alert>}</>}

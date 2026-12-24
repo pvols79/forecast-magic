@@ -67,6 +67,24 @@ const maximumMatching = (banks, adjacency, omit = '') => {
 
 // All accounting records get exactly one disposition. Supplemental Venmo and
 // pending screenshot rows never become extra posted bank transactions.
+// Preserve same-day bank ordering. Capital One exports are usually newest first.
+export const checkBankBalance = (file, syncedCents) => {
+  const rows = file.review.rows.filter(row => row.relevant);
+  const base = { filename: file.filename, count: rows.length };
+  if (!rows.length || rows.some(row => !Number.isSafeInteger(row.balanceAfterCents))) return { ...base, status: 'unavailable' };
+  const breaks = list => list.filter((row, i) => i && (row.date < list[i - 1].date ||
+    row.balanceAfterCents !== list[i - 1].balanceAfterCents + row.amountCents));
+  const reverse = [...rows].reverse();
+  const ordered = rows[0].date < rows.at(-1).date || (rows[0].date === rows.at(-1).date &&
+    breaks(rows).length < breaks(reverse).length) ? rows : reverse;
+  const brokenLines = breaks(ordered).map(row => row.sourceRow);
+  const openingCents = ordered[0].balanceAfterCents - ordered[0].amountCents;
+  const closingCents = ordered.at(-1).balanceAfterCents;
+  return { ...base, openingCents, closingCents, endDate: ordered.at(-1).date, brokenLines,
+    status: brokenLines.length ? 'break' : rows.length === 1 ? 'single row' : 'consistent',
+    differenceCents: syncedCents == null ? null : syncedCents - closingCents };
+};
+
 export const reconcileEvidence = ({ evidence, transactions, account, anchorDate, queriedRange, clearanceRegister = [], limitations = [], decisions = [] }) => {
   const files = evidence.filter(file => file.review?.useDocument !== false);
   const bankFiles = files.filter(file => file.kind === 'capital_one');
@@ -75,7 +93,18 @@ export const reconcileEvidence = ({ evidence, transactions, account, anchorDate,
   const supplement = kind => files.filter(file => file.kind === kind).flatMap(file => file.review.rows.filter(row => row.relevant).map(row => ({
     ...row, key: `${file.id}:${row.key}`, filename: file.filename, evidenceId: file.id,
   })));
-  const venmo = supplement('venmo');
+  const venmoRows = supplement('venmo');
+  const venmoBank = bankRows.filter(row => /venmo/i.test(label(row)));
+  const venmoEvidence = venmoRows.map(row => {
+    const candidates = venmoBank.filter(bank => bank.amountCents === row.amountCents && daysApart(bank.date, row.date) <= 5);
+    const competing = candidates.length === 1 && venmoRows.some(other => other !== row &&
+      other.amountCents === row.amountCents && daysApart(candidates[0].date, other.date) <= 5 && (!row.externalId || other.externalId !== row.externalId));
+    const transactionIds = transactions.filter(lm => lm.amountCents === row.amountCents && daysApart(lm.date, row.date) <= 5
+      && similarity(row, lm) >= 0.55).map(lm => lm.transactionId);
+    return { ...row, transactionIds, bankKeys: candidates.map(bank => bank.key),
+      disposition: !candidates.length ? 'no_bank_candidate' : competing || candidates.length > 1 ? 'ambiguous' : 'supporting_candidate' };
+  });
+  const venmo = venmoEvidence.filter(row => row.disposition === 'supporting_candidate');
   const pendingRows = consolidateBankEvidence(files.filter(file => file.kind === 'pending').map(file => ({ ...file, kind: 'capital_one' }))).rows
     .map(row => ({ ...row, evidenceId: row.evidence[0].evidenceId, filename: row.evidence[0].filename }));
   const lmRows = transactions.map(row => ({ ...row, disposition: row.source === 'recurring' ? 'projected_not_bank' : null }));
@@ -189,21 +218,29 @@ export const reconcileEvidence = ({ evidence, transactions, account, anchorDate,
     && stats.lm[key] === ['lmMatched', 'lmExtra', 'lmPending', 'lmBoundary', 'lmAmbiguous', 'lmProjected'].reduce((sum, name) => sum + stats[name][key], 0)
     && stats.bankMatched[key] === stats.lmMatched[key]);
   if (!conserved) throw new Error('Reconciliation accounting failed its count/amount checks. No verdict was saved.');
+  const syncedCents = !account?.balanceUnavailable && Number.isFinite(account?.balance) ? Math.round(account.balance * 100) : null;
+  const exports = bankFiles.map(file => checkBankBalance(file, syncedCents));
+  for (const check of exports) {
+    if (check.brokenLines?.length) limitations.push(`${check.filename} running balance or date sequence breaks at line(s) ${check.brokenLines.join(', ')}.`);
+  }
+  const balanceCheck = { syncedCents, exports, pendingNetCents: pendingRows.reduce((sum, row) => sum + row.amountCents, 0) };
   const completeness = limitations.length ? 'incomplete' : ambiguousGroups.length ? 'inconclusive' : 'complete';
   const reconciled = completeness === 'complete' && !stats.bankMissing.count && !stats.lmExtra.count;
   return {
-    methodology: 'evidence-reconciliation-v1', account, anchorDate, fetchedAt: new Date().toISOString(), queriedRange,
+    balanceCheck, methodology: 'evidence-reconciliation-v2', account, anchorDate, fetchedAt: new Date().toISOString(), queriedRange,
     coverage: bankFiles.map(file => ({ evidenceId: file.id, filename: file.filename, startDate: file.review.coverageStart, endDate: file.review.coverageEnd })),
     completeness, reconciliation: reconciled ? 'reconciled' : 'needs_review',
-    bankToLm: !stats.bankMissing.count && !stats.bankAmbiguous.count ? 'accounted_for' : 'needs_review',
-    lmToBank: !stats.lmExtra.count && !stats.lmAmbiguous.count ? 'posted_accounted_for' : 'needs_review',
-    countsAndAmountsVerified: conserved, stats, bankRows, lmRows, matches, ambiguousGroups, pendingEvidence, findings,
+    bankToLm: !bankRows.length ? 'unavailable' : !stats.bankMissing.count && !stats.bankAmbiguous.count ? 'accounted_for' : 'needs_review',
+    lmToBank: !bankRows.length ? 'unavailable' : !stats.lmExtra.count && !stats.lmAmbiguous.count ? 'posted_accounted_for' : 'needs_review',
+    countsAndAmountsVerified: conserved, stats, bankRows, lmRows, matches, ambiguousGroups, pendingEvidence, venmoEvidence, findings,
     overlapHandling: { excludedDuplicateRows: overlaps.length, rows: overlaps, policy: 'Maximum multiplicity across files; identical purchases inside each export remain distinct.' },
     evidenceManifest: evidence.map(file => ({ id: file.id, kind: file.kind, filename: file.filename, sha256: file.sha256,
+      automaticRows: !file.reviewedAt && file.kind !== 'capital_one' ? file.review.rows.map(({ key, date, relevant, exclusionReason }) =>
+        ({ key, date, relevant, exclusionReason: relevant ? '' : exclusionReason })) : undefined,
       reviewedAt: file.reviewedAt, included: file.review?.useDocument !== false,
       exclusionReason: file.review?.documentExclusionReason || null,
       excludedRows: (file.review?.rows || []).filter(row => !row.relevant).map(row => ({ sourceRow: row.sourceRow, description: row.description, reason: row.exclusionReason })) })),
     clearanceRegister, limitations,
-    balanceNote: 'This verdict reconciles the transaction register within the declared bank-export coverage. The current LM synced balance is context, not proof of reconciliation or a same-date bank balance comparison. Pending screenshot charges are supplemental and never added to posted bank totals.',
+    balanceNote: 'The verdict covers posted transactions within export dates. Each running balance is checked against the previous row. LM may have synced at a different time. Screenshot amounts are provisional and excluded from posted totals.',
   };
 };

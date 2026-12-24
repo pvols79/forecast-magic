@@ -1,22 +1,21 @@
 # Evidence-backed reconciliation
 
-In **Admin Workflow → Reconciliation**, select the bank account, upload evidence, review the extracted rows, and choose **Reconcile now**. This workflow reads Lunch Money and saves its own evidence and reports. It never creates, edits, deletes, merges, or retags Lunch Money transactions.
+In **Admin Workflow → Reconciliation**, select the account and choose **Upload and reconcile**. Select CSVs and screenshots together. The first pass starts after the batch finishes. Use **Inspect or edit** for optional corrections and **Run again** to refresh results. Start a new reconciliation for a different snapshot so older pending images are not pooled with current ones. Reconciliation never writes to Lunch Money.
 
 ## Evidence
 
-- **Capital One posted CSV** is the authoritative posted bank register. Confirm the account and export coverage dates, including empty days at either end. The initial suggested dates come from the rows, not proof of complete export coverage.
-- **Venmo supporting CSV** explains counterparties for bank Venmo transactions. Include only rows funded by or transferred to the selected bank account and confirm that choice. Venmo-balance and other-account activity should be excluded with reasons. These rows never add another copy to posted bank totals.
-- **Pending screenshot** accepts PNG or JPEG. Text extraction runs locally using Tesseract, included in the production Docker image. Compare all extracted rows with the original image, correct amounts/dates, and add any charges extraction missed. Missing years and relative dates are deliberately not guessed. If extraction is unavailable, enter the pending rows manually. Confirm explicitly if the image contains no relevant charges.
-
-Positive amounts are inflows; negative amounts are outflows. Every uploaded document must be reviewed, including documents excluded with a reason. Keep original rows and explain exclusions instead of deleting rows. Excluding a real posted bank transaction makes completeness limited rather than declaring a full reconciliation.
+- Capital One CSVs supply posted transactions. Coverage defaults to the first and last transaction dates. Check the file belongs to the selected account. Each export with running balances is checked in source order or reverse order. Opening is inferred from the earliest row. A difference between the closing balance and current LM balance can reflect different sync times.
+- Venmo CSVs supply completed external payment candidates. Only unambiguous nearby Venmo bank amounts can provide automatic recipient support. Card funding is provisional. Venmo activity never adds to posted totals.
+- Pending PNG and JPEG screenshots use local Tesseract in Docker. Undated rows use the capture date in the filename or the run date for proximity matching. OCR is provisional. Check missing or uncertain entries against the original.
+- A pass without usable posted bank rows is incomplete. Failed uploads are reported separately. Check the saved evidence list for files included in the report.
 
 Limits are 10 MB per file, 25 files/100 MB per session, and 10,000 extracted rows per CSV. This initial workflow reconciles USD activity for one selected account. PDFs and spreadsheet workbooks are not accepted; use CSV exports or PNG/JPEG screenshots.
 
 ## Matching and results
 
-Each run fetches fresh Lunch Money transactions across all pages, including pending records and five days of date padding around the bank coverage. Split parents represent the original bank amount once; group parents are omitted while underlying transactions are reconciled individually. Existing verified clearance decisions are honored and shown in the report.
+Each run fetches fresh Lunch Money transactions across all pages, including pending records and five days of date padding around the evidence dates. Split parents represent the original bank amount once; group parents are omitted while underlying transactions are reconciled individually. Existing verified clearance decisions are honored and shown in the report.
 
-Matching requires the same signed amount, a nearby date, and merchant evidence (or verified Venmo counterparty evidence). Cleared imports are matched before pending placeholders. Equal amounts alone do not establish a match. Ambiguous candidates stay unresolved. You may explicitly confirm a same-amount match with a reason and rerun; this only changes the reconciliation decision.
+Matching requires the same signed amount, a nearby date, and merchant evidence (or supporting Venmo counterparty evidence). Cleared imports are matched before pending placeholders. Equal amounts alone do not establish a match. Ambiguous candidates stay unresolved. You may explicitly confirm a same-amount match with a reason and rerun; this only changes the reconciliation decision.
 
 Repeated identical purchases within a file remain distinct. Overlapping exports retain the greatest observed multiplicity rather than collapsing legitimate purchases. Each bank row and LM accounting record receives a disposition. Debit and credit counts and cent totals are checked separately in both directions, so missing income cannot cancel an extra expense.
 

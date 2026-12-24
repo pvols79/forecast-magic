@@ -1,3 +1,5 @@
+import { forecastLedger, forecastStart } from './forecastLedger.js';
+import { matchOccurrences } from '../../src/recurringMatch.js';
 import axios from 'axios';
 import { getTransactionBalanceTreatment } from '../../src/transactionBalance.js';
 import { config } from '../config.js';
@@ -19,7 +21,7 @@ const toNumber = value => {
 
 const accountKey = (source, id) => `${source}:${id}`;
 const sleep = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-const DAY_MS = 24 * 60 * 60 * 1000;
+
 
 const retryDelayMs = error => {
   const retryAfter = error.response?.headers?.['retry-after'];
@@ -30,15 +32,14 @@ const retryDelayMs = error => {
   return 2000;
 };
 
-const dateDistanceDays = (left, right) => {
-  const a = new Date(`${left}T00:00:00Z`);
-  const b = new Date(`${right}T00:00:00Z`);
-  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime())) return Number.POSITIVE_INFINITY;
-  return Math.round(Math.abs(a.getTime() - b.getTime()) / DAY_MS);
-};
-
-const isSatisfiedByNearbyFoundTransaction = (missingDate, foundTransactions, maxDays = 3) =>
-  foundTransactions.some(match => match.date && dateDistanceDays(missingDate, match.date) <= maxDays);
+function scheduleDates(item) {
+  const schedule = item.recurrence || item.schedule || {};
+  const end = item.end_date || schedule.end_date || item.transaction_criteria?.end_date;
+  const start = item.start_date || schedule.start_date;
+  return date => item.is_active !== false && item.active !== false &&
+    !['inactive', 'deleted', 'paused', 'archived'].includes(item.status) &&
+    (!start || date >= start) && (!end || date <= end);
+}
 
 export class LunchMoneyService {
   constructor(settingsRepository = new SettingsRepository(), clearances = new AuditClearanceRepository()) {
@@ -137,6 +138,7 @@ export class LunchMoneyService {
       display_name: account.display_name || account.name,
       institution: account.institution_name,
       balance: toNumber(account.balance),
+      balanceUnavailable: account.balance == null || account.balance === '' || !Number.isFinite(Number(account.balance)),
       lastUpdated: account.balance_last_update || account.last_import || account.updated_at || null,
       status: account.status || null,
     };
@@ -164,11 +166,13 @@ export class LunchMoneyService {
       date: transaction.date,
       description: transaction.payee || transaction.notes || 'Transaction',
       amount: -toNumber(transaction.to_base ?? transaction.amount),
-      type: verified ? 'actual' : transaction.is_pending ? 'pending' : (transaction.date > anchorDate ? 'future' : 'actual'),
+      type: transaction.date > anchorDate ? 'future' : transaction.is_pending ? 'pending' : 'actual',
       transactionId: transaction.id,
+      createdAt: transaction.created_at || null,
+      updatedAt: transaction.updated_at || null,
       recurringId: transaction.recurring_id,
       lunchMoneySource,
-      balanceTreatment: verified ? 'included' : getTransactionBalanceTreatment({
+      balanceTreatment: getTransactionBalanceTreatment({
         accountSource: source,
         lunchMoneySource,
         isPending: Boolean(transaction.is_pending),
@@ -177,8 +181,8 @@ export class LunchMoneyService {
       categoryId: transaction.category_id,
       tagIds,
       tagNames,
-      isPending: verified ? false : Boolean(transaction.is_pending),
-      is_pending: verified ? false : Boolean(transaction.is_pending),
+      isPending: Boolean(transaction.is_pending),
+      is_pending: Boolean(transaction.is_pending),
       ...(verified ? { auditClearance: settlement.auditClearance, lmIsPending: Boolean(transaction.is_pending), effectiveStatus: 'cleared' } : {}),
       ...(settlement.clearanceNeedsReview ? { clearanceNeedsReview: true } : {}),
     };
@@ -191,10 +195,18 @@ export class LunchMoneyService {
     const source = criteria.manual_account_id != null || criteria.asset_id != null ? 'manual' : 'plaid';
     const id = criteria.manual_account_id ?? criteria.asset_id ?? criteria.plaid_account_id;
     if (id == null) return [];
-    const foundTransactions = matches.found_transactions || matches.transactions_within_range || [];
-    return (matches.missing_transaction_dates || matches.missing_dates_within_range || [])
-      .filter(date => !isSatisfiedByNearbyFoundTransaction(date, foundTransactions))
+    const found = (matches.found_transactions || matches.transactions_within_range || [])
+      .map(row => ({ date: row.date, transactionId: row.transaction_id ?? row.id }));
+    const expected = (matches.expected_occurrence_dates || matches.occurrences || [])
+      .map(value => typeof value === 'string' ? value : value.date);
+    const missing = [...new Set(matches.missing_transaction_dates || matches.missing_dates_within_range || [])]
+      .filter(scheduleDates(item));
+    const dates = [...new Set([...expected, ...missing])].map(date => ({ date }));
+    const satisfied = new Set([...matchOccurrences(dates, found).keys()].map(row => row.date));
+    const foundTransactionIds = found.map(row => row.transactionId).filter(id => id != null);
+    return missing.filter(date => !satisfied.has(date))
       .map(date => ({
+      foundTransactionIds,
       id: `recurring:${item.id}:${date}`,
       accountId: id,
       accountSource: source,
@@ -225,7 +237,7 @@ export class LunchMoneyService {
       .filter(Boolean);
     const occurrenceDates = [...new Set([...expectedDates, ...missingDates, ...foundByDate.keys()])].sort();
     const amount = -toNumber(criteria.to_base ?? criteria.amount);
-    return occurrenceDates.map(date => ({
+    return occurrenceDates.filter(scheduleDates(item)).map(date => ({
       id: `recurring-occurrence:${item.id}:${date}`,
       accountId: id,
       accountSource: source,
@@ -283,6 +295,21 @@ export class LunchMoneyService {
       name: created.name,
       archived: Boolean(created.archived_at || created.archived),
     };
+  }
+
+  async getForecastLedger(key, start, end, anchor) {
+    const from = forecastStart(key, start);
+    const observed = new Date().toISOString();
+    const [accounts, transactions] = await Promise.all([
+      key.startsWith('plaid:') ? this.getPlaidAccounts() : this.getManualAccounts(),
+      this.getTransactions(from, end, anchor),
+    ]);
+    const account = accounts.find(a => a.key === key);
+    if (!account) throw Object.assign(new Error('Selected account unavailable.'), { status: 404 });
+    if (account.balanceUnavailable) throw Object.assign(new Error('Lunch Money did not provide a valid balance.'), { status: 502 });
+    const ledger = forecastLedger(account, transactions.filter(t => t.accountKey === key), anchor,
+      this.settingsRepository.get('timezone'), observed, from);
+    return { ...ledger, startDate: from };
   }
 
   async getTransactions(startDate, endDate, anchorDate = startDate) {

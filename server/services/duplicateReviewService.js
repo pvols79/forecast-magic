@@ -1,6 +1,6 @@
 import { addDays, getDateInTimezone } from '../domain/periods.js';
 import {
-  buildMetadataMerge, detectDuplicateCandidates, normalizeReviewTransaction,
+  buildMetadataMerge, compareVenmoPayments, detectDuplicateCandidates, normalizeReviewTransaction,
   payeeSimilarity, transactionFingerprint, validateResolvablePair,
 } from '../domain/duplicateReview.js';
 import { DuplicateReviewRepository } from '../repositories/duplicateReviewRepository.js';
@@ -241,6 +241,7 @@ export class DuplicateReviewService {
               ? 'existing_placeholder'
               : 'existing_amount_date_match',
         notes: transaction.notes,
+        venmoPaymentComparison: compareVenmoPayments(notes, transaction.notes),
         tagNames: transaction.tagNames,
       }))
       .sort((left, right) => (
@@ -250,9 +251,10 @@ export class DuplicateReviewService {
       ));
     // Amount/date proximity alone must not suppress unrelated purchases. Generic
     // Venmo labels do not identify a recipient and need later duplicate review.
-    const matches = amountMatches.filter(match => match.payeeSimilarity >= 0.8
-      && !/^venmo(?:\s+payment)?$/i.test(String(payee).trim())
-      && !/^venmo(?:\s+payment)?$/i.test(String(match.payee).trim()));
+    const matches = amountMatches.filter(match => match.venmoPaymentComparison === 'same'
+      || (match.venmoPaymentComparison === 'unknown' && match.payeeSimilarity >= 0.8
+        && !/^venmo(?:\s+payment)?$/i.test(String(payee).trim())
+        && !/^venmo(?:\s+payment)?$/i.test(String(match.payee).trim())));
     return {
       shouldCreate: !existingExternalId && matches.length === 0,
       duplicateRisk: Boolean(existingExternalId || matches.length > 0),

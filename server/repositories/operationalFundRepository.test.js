@@ -482,3 +482,11 @@ it('includes older spending without backfilling allocations when auto funding is
   expect((await service.getProjection('plaid:1', '2026-12-01', '2026-12-01')).currentReservedCents).toBe(14000);
   expect(repository.getAllocationHistory(saved.id).map(row => row.periodStart)).toEqual(['2026-12-01']);
 });
+
+it('persists inclusive end dates and defaults new operating funds to full carry', () => {
+  const created = repository.create(fund({ rolloverMode: undefined, allocationEndDate: '2027-01-01' }));
+  expect(created).toMatchObject({ rolloverMode: 'full', allocationEndDate: '2027-01-01' });
+  expect(repository.update(created.id, { name: 'Fuel' }).allocationEndDate).toBe('2027-01-01');
+  expect(() => repository.update(created.id, { allocationEndDate: '2027-02-30' })).toThrow(/end date/);
+  expect(repository.update(created.id, { allocationEndDate: null }).allocationEndDate).toBeNull();
+});

@@ -46,7 +46,7 @@ describe('projectCashFlow', () => {
     expect(balanceOn(resolved, '2026-09-15')).toBeCloseTo(856.21);
   });
 
-  it('treats a verified retained replacement exactly like a settled import in the forecast', () => {
+  it('keeps verified replacement cash impact independent of audit annotations', () => {
     const service = new LunchMoneyService();
     const raw = { id: 42, plaid_account_id: 1, date: '2026-09-05', amount: '75',
       payee: 'Retained payment', source: 'manual', is_pending: true, tag_ids: [1] };
@@ -59,9 +59,9 @@ describe('projectCashFlow', () => {
     expect(balanceOn(before, anchor)).toBe(2925);
     const verified = project(service.normalizeTransaction(raw, anchor, tags, [entry]));
     const imported = project(service.normalizeTransaction({ ...raw, source: 'plaid', is_pending: false, tag_ids: [] }, anchor));
-    expect(verified.dailyBalances).toEqual(imported.dailyBalances);
-    expect(verified.openingBalance.adjustmentEvents).toEqual([]);
-    expect(balanceOn(verified, anchor)).toBe(3000);
+    expect(verified.dailyBalances).toEqual(before.dailyBalances);
+    expect(verified.openingBalance.adjustmentEvents).toHaveLength(1);
+    expect(balanceOn(imported, anchor)).toBe(3000);
   });
 
   it('projects deterministic daily ledger balances from normalized events', () => {
@@ -280,5 +280,25 @@ describe('projectCashFlow', () => {
     expect(projection.openingBalance.anchorDateEvents).toEqual([
       expect.objectContaining({ description: 'Pending bill', amount: -100 }),
     ]);
+  });
+});
+
+describe('recurring satisfaction before opening', () => {
+  const anchorDate = '2026-12-19';
+  const bill = { accountKey: 'plaid:1', date: anchorDate, recurringId: 12, amount: -40, type: 'recurring-projected' };
+  const actual = { ...bill, type: 'actual', transactionId: 100, balanceTreatment: 'unreflected' };
+  const forecast = (events, months = 1) => projectCashFlow([checkingAccount], events, 'plaid:1', months, { anchorDate });
+  it.each([1, 6, 12, 36])('counts a matched bill once over %s months', months => {
+    const result = forecast([bill, actual], months);
+    expect(result.openingBalance.ledgerBalance).toBe(2960);
+    expect(result.historicalMissedEvents).toHaveLength(0);
+    expect(result.dailyBalances.at(-1).balance).toBe(2960);
+    expect(forecast([bill, { ...actual, balanceTreatment: 'included' }], months).openingBalance.ledgerBalance).toBe(3000);
+  });
+  it('consumes one occurrence per linked transaction and ignores unrelated same-dollar purchases', () => {
+    const other = { ...bill, date: '2026-12-17' };
+    expect(forecast([other, bill, actual]).historicalMissedEvents).toEqual([other]);
+    expect(forecast([bill, { ...actual, recurringId: null }]).openingBalance.ledgerBalance).toBe(2920);
+    expect(forecast([bill, { ...actual, date: '2026-12-17' }]).openingBalance.ledgerBalance).toBe(2960);
   });
 });

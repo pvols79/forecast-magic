@@ -11,7 +11,7 @@ Forecast Magic's financial audit surface currently has three layers:
 - `FinancialAuditService` performs saved snapshot audits by combining Lunch Money
   account/transaction/tag data, Duplicate Review candidates, Financial Analytics
   overview data, locally stored Capital One statement imports, n8n alert evidence,
-  and verified settlement clearances shared with forecasts.
+  and verified settlement clearances for audit reporting.
 - `FinancialAuditRepository` persists immutable audit runs, transaction
   observations, findings, statement imports, balance observations, n8n evidence,
   and cross-source transaction links in SQLite.
@@ -125,7 +125,7 @@ pending flag or placeholder tags on a manual/API record.
 An older pending signal is a review candidate, not proof of an unsettled bank
 charge. If a user accidentally deleted the import and deliberately retains a
 manual/API replacement, first verify the posted bank row and ensure it has only
-one LM representative. With explicit authorization, record a verified clearance so audits and forecasts treat the retained replacement as historical; LM tags and native status remain unchanged. Recent settlement delays are not cleared automatically. Tag editing is a separate explicitly authorized alternative.
+one LM representative. With explicit authorization, record a verified clearance so audits treat the retained replacement as historical; LM tags and native status remain unchanged. Recent settlement delays are not cleared automatically. Tag editing is a separate explicitly authorized alternative.
 If LM still reports `is_pending=true`, investigate the native status separately;
 tag removal alone cannot clear it. The [LM v2 specification](https://lunchmoney.dev/v2/openapi)
 defines `updateTransactionObject.is_pending` as system-defined and
@@ -398,7 +398,7 @@ The audit is deliberately advisory. Financial decisions should ultimately be che
 
 Administrators can record that a retained transaction is verified posted without
 changing Lunch Money's system-defined `is_pending` field or its tags. This is an
-settlement override shared by audits and forecasts, not a duplicate resolution. A verified historical replacement is included in the synced balance rather than deducted again as pending.
+audit-only settlement override. It cannot establish whether a particular synced balance includes the payment.
 
 - `GET /api/financial-audit/clearances?accountKey=plaid:123` reads the register.
 - `POST /api/financial-audit/clearances` requires the write key or an admin session and JSON containing
@@ -417,7 +417,7 @@ Date, amount or source changes invalidate application of the override and set
 
 New saved audit runs honor clearances and retain their evidence. Existing saved
 runs are historical snapshots and are not rewritten; use live reconciliation
-data or run a new audit for current status. Forecast normalization also applies valid clearances: retained replacements are actual historical events included in the synced balance, without a second pending deduction. LM records are unchanged. Register management currently uses the admin API,
+data or run a new audit for current status. Forecast cash calculations are independent of those annotations. LM records are unchanged. Register management currently uses the admin API,
 not a dashboard form. Read-only audit tokens cannot create or revoke entries. The write-key MCP endpoint can do so after explicit user authorization.
 
 

@@ -8,9 +8,9 @@ const signed = amount => `${amount > 0 ? '+' : ''}${formatCurrency(Number(amount
 const decision = event => ({
   opening: event.type === 'recurring-projected' ? 'Missing recurring occurrence → opening adjustment'
     : event.lunchMoneySource === 'recurring' ? 'LM recurring transaction → opening adjustment'
-      : `Unreflected in bank balance → opening adjustment${event.tagNames?.length ? ` (${event.tagNames.join(', ')})` : event.isPending || event.is_pending ? ' (LM pending flag)' : ''}`,
+      : `Assumed outstanding → opening adjustment${event.tagNames?.length ? ` (${event.tagNames.join(', ')})` : event.isPending || event.is_pending ? ' (LM pending flag)' : ''}`,
   projected: `Applied on ${event.date}`,
-  'included-in-bank': 'Already reflected in synced balance; no extra adjustment',
+  'included-in-bank': event.balanceInference ? 'Inferred from previous balance observations' : 'Assumed included in synced balance',
   'outside-horizon': 'Outside the calculated horizon',
   'recurring-satisfied': 'Skipped: an LM transaction satisfies this recurring occurrence',
 })[event.modelTreatment] || event.modelTreatment;
@@ -69,7 +69,7 @@ const ForecastDetail = ({ projection, account }) => {
         <ReportTable headers={['Activity / source', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(events.filter(event => event.modelTreatment === 'projected' && event.date === opening.date))} />
       </Section>
       <Section title={`Lunch Money transactions · ${lmEvents.length} records, including future-dated`}>
-        <Text fontSize="sm" color="gray.500" mt={2}>Posted history is already in the synced bank balance. Explicit unreflected activity is adjusted once. Unresolved duplicate placeholders remain separate records until resolved.</Text>
+        <Text fontSize="sm" color="gray.500" mt={2}>The model applies outstanding activity once. Audit annotations do not change these amounts. Unresolved duplicate placeholders remain separate records until resolved.</Text>
         <ReportTable headers={['Activity / source', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(lmEvents)} />
       </Section>
       <Section title={`Recurring forecasts · ${recurringEvents.length} supplied missing occurrences`}>
@@ -90,7 +90,7 @@ const ForecastDetail = ({ projection, account }) => {
         ])} />
         <Heading size="sm" mt={4}>Funding and rollover behind each balance</Heading>
         <ReportTable headers={['Fund / sub-fund', 'Funding mode', 'Period funding', 'Carry-in']} rows={funds.map(fund => [
-          fund.displayName, fund.allocationMode === 'scheduled' ? 'Scheduled' : 'Manual / opening funding', money(fund.allocationCents), money(fund.carryInCents),
+          fund.displayName, fund.allocationMode === 'scheduled' ? (fund.allocationEndDate ? 'Scheduled through ' + fund.allocationEndDate : 'Scheduled') : 'Manual / opening funding', money(fund.allocationCents), money(fund.carryInCents),
         ])} />
         <Heading size="sm" mt={4}>Spending, deposits, refunds, and adjustments used by the funds</Heading>
         <ReportTable headers={['Fund activity', 'Treatment', 'Amount', 'Covered / restored']} rows={fundRoots.flatMap(root => (root.transactions || []).map(row => [
@@ -100,7 +100,7 @@ const ForecastDetail = ({ projection, account }) => {
         ]))} />
       </Section>
       <Section title={`Future fund period changes · ${allocations.length} occurrences`}>
-        <Text fontSize="sm" color="gray.500" mt={2}>These are model projections, not posted bank transactions. New contributions reserve cash on their occurrence date; carry-in is already held. Zero contributions may reflect a reached goal, a manual schedule, or a removed occurrence.</Text>
+        <Text fontSize="sm" color="gray.500" mt={2}>These are model projections, not posted bank transactions. New contributions reserve cash on their occurrence date; carry-in is already held. Zero contributions may reflect a reached goal, an ended schedule, a manual schedule, or a removed occurrence.</Text>
         <ReportTable headers={['Date / fund', 'Source', 'New allocation', 'Carry-in']} rows={allocations.map(row => [
           `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.allocationCents), money(row.carryInCents),
         ])} />

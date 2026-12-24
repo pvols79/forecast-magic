@@ -271,3 +271,21 @@ describe('Operational Fund engine', () => {
     });
   });
 });
+
+describe('fund forecast commitments', () => {
+  it('uses prior pending spending and caps drawdown at the remaining reservation', () => {
+    const result = project([makeFund({ allocationCents: 40000 })], [transaction({ type: 'pending', amount: -500 })]);
+    expect(result.currentReservedCents).toBe(0);
+    expect(result.currentFunds[0].transactions[0]).toMatchObject({ coveredCents: 40000, overBudgetCents: 10000 });
+  });
+  it.each([
+    [null, null, 30000], [25000, null, 25000], [null, '2026-08-24', 20000], [15000, '2026-08-24', 15000],
+  ])('projects target %s through inclusive end %s', (targetCents, allocationEndDate, expected) => {
+    const result = project([makeFund({ fundType: 'sinking', allocationCents: 10000, targetCents, allocationEndDate })]);
+    expect(result.days.at(-1).totalReservedCents).toBe(expected);
+  });
+  it('keeps unspent operating reserves after the final allocation', () => {
+    const result = project([makeFund({ rolloverMode: 'full', allocationEndDate: '2026-08-17' })], [transaction({})]);
+    expect(result.days.at(-1).totalReservedCents).toBe(25000);
+  });
+});

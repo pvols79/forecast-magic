@@ -9,12 +9,13 @@ export const applyOperationalFunds = (ledgerProjection, operationalFundProjectio
       boundaryAnnotations: [],
     };
     const reservedOperationalFunds = fundDay.totalReservedCents / 100;
+    const availableBalance = (Math.round(day.balance * 100) - fundDay.totalReservedCents) / 100;
     return {
       ...day,
       ledgerBalance: day.balance,
       reservedOperationalFunds,
-      availableBalance: day.balance - reservedOperationalFunds,
-      balance: day.balance - reservedOperationalFunds,
+      availableBalance,
+      balance: availableBalance,
       operationalFunds: fundDay.funds,
       operationalFundAnnotations: fundDay.boundaryAnnotations,
       operationalFundDrawdowns: fundDay.transactionDrawdowns || [],

@@ -38,6 +38,7 @@ export const parseReconciliationCsv = (text, kind) => {
   });
   if (headerIndex < 0) throw Object.assign(new Error('CSV headings were not recognized. Use a Capital One transaction export or Venmo account statement CSV.'), { status: 400 });
   const headings = records[headerIndex].record.map(norm);
+  if (kind === 'auto') kind = headings.some(key => ['fundingsource', 'amounttotal', 'destination'].includes(key)) ? 'venmo' : 'capital_one';
   const get = (row, keys) => {
     const index = keys.map(key => headings.indexOf(key)).find(index => index >= 0) ?? -1;
     return index < 0 ? '' : String(row[index] || '').trim();
@@ -74,13 +75,13 @@ export const parseReconciliationCsv = (text, kind) => {
     if (issue) warnings.push(`CSV line ${info.lines}: ${issue}`);
     return { key: `line:${info.lines}`, sourceRow: info.lines, date: date || '', description: description || record.join(' · '),
       amountCents, currency: currency.toUpperCase(), relevant: kind === 'capital_one' && !issue && amountCents !== 0,
-      issue, status, type, fundingSource: get(record, ['fundingsource']), destination: get(record, ['destination']),
+      accountSuffix: get(record, ['accountnumber']).slice(-4), issue, status, type, fundingSource: get(record, ['fundingsource']), destination: get(record, ['destination']),
       counterparty: kind === 'venmo' ? (amountCents < 0 ? to : from) : '',
       externalId: get(record, ['id', 'transactionid']), balanceAfterCents: evidenceMoney(get(record, ['balance', 'runningbalance'])), exclusionReason: '' };
   });
   if (!rows.length) throw Object.assign(new Error('No data rows were found after the CSV headings.'), { status: 400 });
   const dates = rows.map(row => row.date).filter(Boolean).sort();
-  return { rows, warnings, coverageStart: dates[0] || '', coverageEnd: dates.at(-1) || '', headerLine: records[headerIndex].info.lines };
+  return { kind, rows, warnings, coverageStart: dates[0] || '', coverageEnd: dates.at(-1) || '', headerLine: records[headerIndex].info.lines };
 };
 
 // OCR is a draft only. Date-less entries deliberately stay undated instead of
@@ -94,16 +95,16 @@ export const parsePendingText = text => {
     if (dateMatch) date = evidenceDate(dateMatch[0]) || date;
     if (/available|balance|total|credit limit|rewards|statement/i.test(line)) continue;
     const amountMatch = line.match(/[+-]?\$\s*[\d,]+\.\d{2}(?!\d)/);
-    if (!amountMatch) continue;
+    if (!amountMatch || /\$\s*[\d,]+\.\d{2}/.test(line.replace(amountMatch[0], ''))) continue;
     const amount = evidenceMoney(amountMatch[0]);
-    let description = line.replace(amountMatch[0], '').replace(dateMatch?.[0] || /$^/, '').trim();
+    let description = line.replace(/\b(pending|purchase|withdrawal|deposit|refund)\b/gi, '').replace(amountMatch[0], '').replace(dateMatch?.[0] || /$^/, '').trim();
     const prior = (lines[index - 1] || '').trim();
     if (!description && prior && !/\$|balance|total|available/i.test(prior) && !evidenceDate(prior)) description = prior;
     rows.push({ key: `line:${index + 1}`, sourceRow: index + 1, date, description,
-      amountCents: amountMatch[0].startsWith('+') ? Math.abs(amount) : -Math.abs(amount),
+      amountCents: amountMatch[0].startsWith('+') || /refund|pending deposit/i.test(line) ? Math.abs(amount) : -Math.abs(amount),
       currency: 'USD', relevant: true, exclusionReason: '', issue: 'Verify screenshot amount, merchant and date.' });
   }
-  return { rows, warnings: ['Screenshot extraction is a draft. Compare every included row with the image and confirm the review.'], coverageStart: '', coverageEnd: '' };
+  return { rows, warnings: ['Screenshot matches are provisional. OCR may miss or misread rows.'], coverageStart: '', coverageEnd: '' };
 };
 
 export const validateEvidenceReview = (review, kind) => {

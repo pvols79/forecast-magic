@@ -14,6 +14,9 @@ export const allocationStatus = (fund, state) => {
   if (!fund.active) return { label: 'Disabled', color: 'gray' };
   if (fund.allocationMode !== 'scheduled' || fund.periodType === 'all-time') return { label: 'Auto off', color: 'gray' };
   if (!state) return { label: 'Auto enabled · calculating', color: 'gray' };
+  if (fund.allocationEndDate && state.nextPeriodStart > fund.allocationEndDate) {
+    return { label: 'No further allocations · ends ' + fund.allocationEndDate, color: 'gray' };
+  }
   const own = state.ownRemainingCents ?? state.remainingCents;
   if (fund.fundType === 'sinking' && fund.targetCents != null && own >= fund.targetCents) {
     return { label: 'Auto paused · goal reached', color: 'orange' };

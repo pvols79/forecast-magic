@@ -5,7 +5,7 @@ import { LunchMoneyService } from './lunchMoneyService.js';
 import { normalizeAuditTransaction } from '../domain/financialAudit.js';
 import { applyAuditClearance, buildClearanceRegister } from '../domain/auditClearance.js';
 import { addDays } from '../domain/periods.js';
-import { parseReconciliationCsv, parsePendingText, validateEvidenceReview } from '../domain/reconciliationEvidence.js';
+import { validEvidenceDate, parseReconciliationCsv, parsePendingText, validateEvidenceReview } from '../domain/reconciliationEvidence.js';
 import { reconcileEvidence } from '../domain/reconciliation.js';
 import { extractScreenshotText } from './reconciliationOcr.js';
 
@@ -58,10 +58,11 @@ export class ReconciliationService {
   latest(accountKey) { assertReconciliationAccount(accountKey); return this.repository.latest(accountKey); }
   async upload(sessionId, kind, filename, content) {
     this.repository.getSession(sessionId);
-    if (!['capital_one', 'venmo', 'pending'].includes(kind)) throw badRequest('Choose Capital One CSV, Venmo CSV, or pending screenshot.');
+    if (!['auto', 'capital_one', 'venmo', 'pending'].includes(kind)) throw badRequest('Choose Capital One CSV, Venmo CSV, or pending screenshot.');
     if (!Buffer.isBuffer(content) || !content.length || content.length > 10 * 1024 * 1024) throw badRequest('Select a nonempty evidence file up to 10 MB.');
     const safeFilename = String(filename || 'evidence').split(/[\\/]/).at(-1).split('').filter(char => char.charCodeAt(0) >= 32).join('').slice(0, 180);
     let mimeType = 'text/csv'; let extractedText; let extraction;
+    if (kind === 'auto' && [137, 255].includes(content[0])) kind = 'pending';
     if (kind === 'pending') {
       const png = content.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
       const jpeg = content[0] === 255 && content[1] === 216 && content[2] === 255;
@@ -76,6 +77,7 @@ export class ReconciliationService {
       extractedText = content.toString('utf8');
       if (extractedText.includes('\0')) throw badRequest('Select a CSV export, not a spreadsheet workbook or PDF.');
       extraction = parseReconciliationCsv(extractedText, kind);
+      kind = extraction.kind;
     }
     if (extraction.rows.length > 10000) throw badRequest('Use CSV exports with at most 10,000 rows per file.');
     const id = this.repository.saveEvidence(sessionId, { kind, filename: safeFilename, mimeType, content,
@@ -101,17 +103,37 @@ export class ReconciliationService {
     this.running.add(sessionId);
     try {
       let session = this.repository.getSession(sessionId);
-      if (!session.evidence.length || session.evidence.some(file => !file.reviewedAt)) throw badRequest('Review and confirm every uploaded document before running reconciliation.');
+      if (!session.evidence.length) throw badRequest('Upload evidence first.');
       if (decisions != null) {
         if (!Array.isArray(decisions) || decisions.length > 10000) throw badRequest('Manual evidence matches must be an array of at most 10,000 decisions.');
         if (JSON.stringify(decisions) !== JSON.stringify(session.decisions)) {
           this.repository.saveDecisions(sessionId, decisions); session = this.repository.getSession(sessionId);
         }
       }
-      const bank = session.evidence.filter(file => file.kind === 'capital_one' && file.review.useDocument !== false);
-      if (!bank.length) throw badRequest('Include at least one reviewed Capital One export. Venmo and pending screenshots supplement the posted bank ledger.');
-      const startDate = bank.map(file => file.review.coverageStart).sort()[0];
-      const endDate = bank.map(file => file.review.coverageEnd).sort().at(-1);
+      // Run on a derived view. Only explicit edits create a saved review.
+      const evidence = session.evidence.map(file => {
+        if (file.review) return file;
+        const capture = file.filename.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+        const rows = file.extraction.rows.map(row => {
+          if (file.kind === 'pending') return { ...row, date: row.date || (validEvidenceDate(capture) ? capture : anchorDate),
+            relevant: Boolean(row.description && row.amountCents), exclusionReason: 'Unreadable screenshot row' };
+          if (file.kind === 'venmo') {
+            const source = row.amountCents < 0 ? row.fundingSource : row.destination;
+            const relevant = !row.issue && Boolean(row.amountCents && source) && !/venmo balance/i.test(source)
+              && /^complete(d)?$/i.test(row.status);
+            return { ...row, relevant, exclusionReason: relevant ? '' : row.issue || 'No completed external payment' };
+          }
+          return { ...row, exclusionReason: row.issue || (row.relevant ? '' : 'Zero amount') };
+        });
+        return { ...file, review: { ...file.extraction, rows, useDocument: true } };
+      });
+      const included = evidence.filter(file => file.review.useDocument !== false);
+      const bank = included.filter(file => file.kind === 'capital_one');
+      const suffixes = new Set(bank.flatMap(file => file.review.rows.map(row => row.accountSuffix).filter(Boolean)));
+      const dates = included.flatMap(file => file.kind === 'capital_one' ? [file.review.coverageStart, file.review.coverageEnd]
+        : file.review.rows.filter(row => row.relevant).map(row => row.date)).filter(Boolean).sort();
+      const startDate = dates[0] || anchorDate;
+      const endDate = dates.at(-1) || anchorDate;
       const queriedRange = { startDate: addDays(startDate, -5), endDate: addDays(endDate, 5), paddingDays: 5 };
       const [manualAccounts, plaidAccounts, tags, raw] = await Promise.all([
         this.lunchMoney.getManualAccounts(), this.lunchMoney.getPlaidAccounts(), this.lunchMoney.getTags(),
@@ -122,12 +144,27 @@ export class ReconciliationService {
       if (!account) throw badRequest('This session account is no longer available in Lunch Money.');
       const entries = this.clearances.list(session.accountKey);
       const snapshot = reconciliationLedger(raw, session.accountKey, new Map(tags.map(tag => [Number(tag.id), tag.name])), entries);
+      if (suffixes.size > 1) snapshot.limitations.push('The bank exports contain multiple account numbers. Check the selected account.');
+      for (const file of included.filter(file => file.kind === 'venmo' && !file.reviewedAt)) {
+        for (const row of file.review.rows.filter(row => row.relevant)) {
+          const source = row.amountCents < 0 ? row.fundingSource : row.destination;
+          const suffix = source.match(/(\d{4})$/)?.[1];
+          if (suffix && suffixes.size && /checking|savings/i.test(source) && !suffixes.has(suffix)) {
+            row.relevant = false;
+            row.exclusionReason = 'Different bank account number';
+          }
+        }
+      }
+      if (!bank.some(file => file.review.rows.some(row => row.relevant))) snapshot.limitations.push('No usable posted bank rows. Only supporting evidence can be checked.');
+      for (const file of included.filter(file => file.kind !== 'capital_one')) {
+        if (!file.review.noRelevantRows && !file.review.rows.some(row => row.relevant)) snapshot.limitations.push(`${file.filename} provided no usable supporting rows. ${file.extraction.warnings.join(' ')}`);
+      }
       for (const file of bank) {
-        for (const row of file.review.rows.filter(row => !row.relevant && row.date && row.amountCents)) {
+        for (const row of file.review.rows.filter(row => !row.relevant && (row.issue || row.amountCents))) {
           snapshot.limitations.push(`Excluded bank transaction in ${file.filename}, line ${row.sourceRow}: ${row.exclusionReason}. This prevents a full-coverage verdict.`);
         }
       }
-      const result = reconcileEvidence({ evidence: session.evidence, transactions: snapshot.transactions, account, anchorDate, queriedRange,
+      const result = reconcileEvidence({ evidence, transactions: snapshot.transactions, account, anchorDate, queriedRange,
         clearanceRegister: buildClearanceRegister(entries, snapshot.transactions, queriedRange), limitations: snapshot.limitations, decisions: session.decisions });
       result.sourceSnapshot = { uniqueRawRecordCount: snapshot.uniqueRawCount, accountingRecordCount: snapshot.transactions.length,
         structuralRecords: snapshot.structural, allLunchMoneyPagesRead: true, splitAndGroupPolicy: 'Split parents once; grouped bank transactions individually; structural containers excluded.' };

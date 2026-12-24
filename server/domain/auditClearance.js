@@ -1,4 +1,4 @@
-// Verified settlement is shared by audits and forecasts; LM provenance stays unchanged.
+// Verified settlement affects audit reporting only.
 export const applyAuditClearance = (transaction, entries) => {
   if (!transaction) return transaction;
   const entry = entries.find(item => !item.revokedAt
@@ -21,7 +21,7 @@ export const applyAuditClearance = (transaction, entries) => {
     auditClearance: entry,
     pendingExplanation: {
       classification: 'verified_cleared', balanceTreatment: 'included',
-      explanation: 'Verified posted by an administrator. Treat as cleared in audits and forecasts, even if LM retains pending flags or placeholder tags.',
+      explanation: 'Verified posted by an administrator. Treat as cleared in audits, even if LM retains pending flags or placeholder tags.',
       originalSignals: transaction.pendingExplanation,
       resolutionAction: 'none',
     },

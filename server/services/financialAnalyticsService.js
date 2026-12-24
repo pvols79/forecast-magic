@@ -49,17 +49,20 @@ export class FinancialAnalyticsService {
     const transactionStartDate = recurringLookback(anchorDate) < addDays(anchorDate, -59)
       ? recurringLookback(anchorDate)
       : addDays(anchorDate, -59);
-    const [manualAccounts, plaidAccounts, categories, transactions, recurringData, fundProjection] = await Promise.all([
-      this.lunchMoney.getManualAccounts(),
-      this.lunchMoney.getPlaidAccounts(),
+    const loadLedger = async () => {
+      if (this.lunchMoney.getForecastLedger) return this.lunchMoney.getForecastLedger(accountKey, transactionStartDate, projectionEndDate, anchorDate);
+      const accounts = [...await this.lunchMoney.getManualAccounts(), ...await this.lunchMoney.getPlaidAccounts()];
+      return { account: accounts.find(a => a.key === accountKey),
+        transactions: await this.lunchMoney.getTransactions(transactionStartDate, projectionEndDate, anchorDate) };
+    };
+    const [{ account, transactions }, categories, recurringData, fundProjection] = await Promise.all([
+      loadLedger(),
       this.lunchMoney.getCategories(),
-      this.lunchMoney.getTransactions(transactionStartDate, projectionEndDate, anchorDate),
       this.lunchMoney.getRecurringData(recurringLookback(anchorDate), projectionEndDate),
       this.fundService.getProjection(accountKey, anchorDate, projectionEndDate),
     ]);
     const recurringEvents = recurringData.events;
-    const accounts = [...manualAccounts, ...plaidAccounts];
-    const account = accounts.find(candidate => candidate.key === accountKey);
+
     if (!account) {
       const error = new Error('Selected account was not found.');
       error.status = 404;
@@ -67,7 +70,7 @@ export class FinancialAnalyticsService {
     }
 
     const ledgerProjection = projectCashFlow(
-      accounts,
+      [account],
       [...transactions, ...recurringEvents],
       accountKey,
       6,

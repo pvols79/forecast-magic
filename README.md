@@ -20,7 +20,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - Admin and read-only Household presentations
 - Admin-only review of likely placeholder/imported Lunch Money duplicates
 - Read-only financial health audits across Lunch Money, Capital One exports, n8n alerts, and Forecast Magic reservations
-- Admin Workflow reconciliation with reviewed CSV/image evidence, two-way matching, saved reports, and potential concerns
+- Admin Workflow reconciliation with automatic CSV/image analysis, two-way matching, saved reports, and potential concerns
 - REST and MCP interfaces for conversational troubleshooting and automation
 - On-demand Admin or Household Daily Financial Highlight PDFs with share, download, and print actions
 - Persistent SQLite configuration for use across browsers and machines
@@ -42,7 +42,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - npm
 - A Lunch Money API key
 
-See [Reconciliation workflow](docs/reconciliation_workflow.md) for uploading Capital One/Venmo exports and pending screenshots. The Docker image includes local screenshot text extraction; all extracted evidence is reviewed before a run.
+See [Reconciliation workflow](docs/reconciliation_workflow.md) for uploading Capital One/Venmo exports and pending screenshots. The Docker image includes local screenshot text extraction; uploads run automatically with optional corrections afterward.
 
 ## Install
 
@@ -145,9 +145,13 @@ Available to Spend = Projected Ledger Balance - Remaining Fund Allocations
 
 Actual matching Lunch Money spending reduces both the account balance and the matching Fund. Real pending or future-dated Lunch Money spending does the same on its transaction date. This prevents reserved spending from reducing available-to-spend twice. A Fund stops at zero, and spending beyond zero reduces available-to-spend normally. Recurring projections reserve ledger cash but do not draw down Funds.
 
-Transactions created manually or through an automation such as n8n and assigned to a Plaid account do not alter Lunch Money's bank-supplied balance. Tag a manually created placeholder `LM Manual`; tag an automation placeholder `n8n_proc`. Forecast Magic applies these tagged `manual` and `api` entries as opening adjustments when dated today or earlier. Native pending transactions and Lunch Money source `recurring` are also opening adjustments. Untagged past manual/API entries are treated as already included. When Plaid later imports the real transaction, Duplicate Review keeps the imported row, tags it `matched_import`, and deletes the placeholder; the adjustment then disappears. A `matched_import` row is normal cleared historical spending, not a pending adjustment.
+Forecast Magic uses the synced account balance and applies outstanding activity once. The current and previous three calendar months are queried along with the projection horizon. Previously observed outstanding rows extend the history window while needed. API and manual placeholders use `n8n_proc`, `LM Manual` or `LM_Manual` (also legacy pending tags). Native pending entries and LM recurring entries are included as adjustments. On first observation untagged past transactions are assumed included. A previously observed future manual entry stays effective when its date arrives. Reconciliation annotations are informational.
 
-Every future periodic boundary adds one flat allocation to the available-to-spend projection. For example, a `$125` Weekly Fuel Fund adds another `$125` commitment each week across the chart horizon. This is linear recurring commitment, not exponential growth. Rollover separately controls how much actually unused period balance remains available in the next period; it is not required for future allocations to appear in the forecast.
+For current synced accounts the latest observation is stored locally in SQLite. It contains IDs, dates, amounts, hashed merchant names and inclusion signals. Unchanged outstanding entries can be inferred included when the entire same-direction group explains movement after newly imported rows, with a newer balance timestamp. A unique same-day, same-merchant, same-amount retained placeholder can also inherit inclusion when a previously observed import disappears and the balance stays fixed. These are estimates. Partial changes, missing imports and unobserved intervals can leave uncertainty. The confidence panel reports these risks without altering cash flow. It awards up to 30 points for synchronization, 25 for transaction checks, 20 for recurring items, 15 for funds and 10 for a successfully reconciled in-app report within seven days. A missing required response prevents scoring.
+
+Each LM-linked payment may satisfy one occurrence. Matching prefers exact dates, then nearby dates within three days on the same account and recurring item. LM supplies projected dates and explicit schedule limits restrict them. Opening adjustments are calculated after matching.
+
+New operating funds default to full rollover. Existing rollover settings are preserved. Scheduled contributions continue through the optional inclusive last allocation date. Sinking fund targets cap contributions and permit replenishment on subsequent eligible dates. Ending contributions preserves money already reserved. Actual pending and posted spending consumes fund reservations, including prior days. Child reservations count once.
 
 Only the current rollover checkpoint is persisted for each Fund. When a period advances, that row is overwritten. Ended Fund periods are not retained as reporting history and are not included in future projections. Actual transaction detail remains live in Lunch Money.
 

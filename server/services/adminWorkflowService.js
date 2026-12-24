@@ -38,12 +38,6 @@ const summarizeRecurringItem = item => {
   };
 };
 
-const suggestionTransactionIds = suggestion => [
-  ...new Set((suggestion.matches?.found_transactions || [])
-    .map(match => Number(match.transaction_id))
-    .filter(Number.isFinite)),
-];
-
 const filterByAccount = (items, selectedAccountKey, getItemAccountKey) => {
   if (!selectedAccountKey) return items;
   return items.filter(item => getItemAccountKey(item) === selectedAccountKey);

@@ -204,10 +204,30 @@ const dateDifference = (left, right) => {
 
 const candidateId = (manual, imported) => `${manual.id}:${imported.id}`;
 
+// Preserve payment IDs as strings: Venmo IDs exceed JavaScript's safe integer range.
+export const venmoPaymentIds = notes => {
+  const text = String(notes || '');
+  const pattern = /venmo\s+transaction\s+id\s*:\s*(\d+)/gi;
+  const ids = [...text.matchAll(pattern)].map(match => match[1]);
+  if (/venmo/i.test(text)) {
+    ids.push(...[...text.matchAll(/(?:^|[\n;])\s*Transaction\s+ID\s*:?\s*(\d+)/gi)].map(match => match[1]));
+  }
+  return [...new Set(ids)];
+};
+
+export const compareVenmoPayments = (leftNotes, rightNotes) => {
+  const left = venmoPaymentIds(leftNotes);
+  const right = venmoPaymentIds(rightNotes);
+  if (!left.length || !right.length) return 'unknown';
+  if (left.length !== 1 || right.length !== 1) return 'ambiguous';
+  return left[0] === right[0] ? 'same' : 'different';
+};
+
 const scorePair = (manual, imported) => {
   if (manual.role !== 'placeholder' || imported.role !== 'imported') return null;
   if (manual.accountKey !== imported.accountKey) return null;
   if (manual.apiAmount !== imported.apiAmount) return null;
+  if (['different', 'ambiguous'].includes(compareVenmoPayments(manual.notes, imported.notes))) return null;
 
   const daysApart = dateDifference(manual.date, imported.date);
   const similarity = payeeSimilarity(manual.payee, imported.payee);

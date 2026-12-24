@@ -21,12 +21,13 @@ import AdminWorkflow from './components/AdminWorkflow';
 import ReconciliationWorkflow from './components/ReconciliationWorkflow';
 import DuplicateReview from './components/DuplicateReview';
 import ShareReportButton from './components/ShareReportButton';
-import { getAccounts, getRecurringData, getPlaidAccounts, getTransactions } from './lunchmoney';
+import { getAccounts, getRecurringData, getPlaidAccounts, getForecastLedger } from './lunchmoney';
 import { projectCashFlow } from './projection';
 import { applyOperationalFunds } from './availableToSpend';
 import { addDays } from '../server/domain/periods';
 import { getNinetyDayLow } from './forecastDetail';
 import ForecastDetail from './components/ForecastDetail';
+import ForecastConfidence from './components/ForecastConfidence';
 import {
   clearApiKey, getApiErrorMessage, getAuthStatus, getOperationalFundProjection,
   getSettings, loginAdmin, logoutAdmin, saveApiKey, updateTimezone,
@@ -72,6 +73,7 @@ function App() {
   const [fundRefresh, setFundRefresh] = useState(0);
   const [duplicateScanRequest, setDuplicateScanRequest] = useState(0);
   const projectionRequest = useRef(0);
+  const confidenceSnapshots = useRef(new Map());
   const { colorMode, toggleColorMode } = useColorMode();
 
   const bg = useColorModeValue('brand.100', 'brand.900');
@@ -204,14 +206,14 @@ function App() {
     const queryStartDate = recurringLookback(startDate);
 
     try {
-      const [recurringData, transactionEvents, fundProjection] = await Promise.all([
+      const [recurringData, ledger, fundProjection] = await Promise.all([
         getRecurringData(queryStartDate, modelEndDate),
-        getTransactions(queryStartDate, modelEndDate, startDate),
+        getForecastLedger(selectedAccountId, startDate, modelEndDate),
         getOperationalFundProjection(selectedAccountId, startDate, modelEndDate, !isAdminView),
       ]);
-      const events = [...transactionEvents, ...recurringData.events];
+      const events = [...ledger.transactions, ...recurringData.events];
       const build = throughDate => applyOperationalFunds(projectCashFlow(
-        accounts,
+        [ledger.account],
         events,
         selectedAccountId,
         projectionHorizon,
@@ -219,11 +221,16 @@ function App() {
       ), fundProjection);
       const fullProjection = build(modelEndDate);
       if (requestId !== projectionRequest.current) return;
+      const confidenceAccount = ledger.account;
+      const previousSnapshot = confidenceSnapshots.current.get(selectedAccountId);
+      if (confidenceAccount) confidenceSnapshots.current.set(selectedAccountId, { accountKey: selectedAccountId, balanceCents: Math.round(confidenceAccount.balance * 100) });
       setProjection({
         ...(modelEndDate === endDate ? fullProjection : build(endDate)),
         ninetyDayLow: getNinetyDayLow(fullProjection.dailyBalances, startDate),
+        previousSnapshot,
+        account: ledger.account,
         forecastDetail: {
-          ...fullProjection, queryStartDate, queryEndDate: modelEndDate,
+          ...fullProjection, review: ledger.review, balanceUncertain: ledger.balanceUncertain, gapCents: ledger.gapCents, queryStartDate: ledger.startDate || queryStartDate, queryEndDate: modelEndDate,
           generatedAt: new Date().toISOString(),
           recurringOccurrences: (recurringData.occurrences || []).filter(event => event.accountKey === selectedAccountId),
         },
@@ -239,7 +246,7 @@ function App() {
     if (selectedAccountId && accounts.length > 0) handleGenerateProjection();
   }, [selectedAccountId, accounts, handleGenerateProjection]);
 
-  const selectedAccount = accounts.find(account => account.key === selectedAccountId);
+  const selectedAccount = projection?.account?.key === selectedAccountId ? projection.account : accounts.find(account => account.key === selectedAccountId);
   const chartData = projection ? {
     labels: projection.dailyBalances.map(day => day.date),
     datasets: [{
@@ -323,6 +330,7 @@ function App() {
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'detail' ? 'blue' : 'gray'} variant={activePage === 'detail' ? 'solid' : 'ghost'} onClick={() => setActivePage('detail')}>Forecast Detail</Button>}
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'workflow' ? 'blue' : 'gray'} variant={activePage === 'workflow' ? 'solid' : 'ghost'} onClick={() => setActivePage('workflow')}>Admin Workflow</Button>}
             </HStack>}
+            {selectedAccount && ['forecast', 'detail'].includes(activePage) && !loading && <ForecastConfidence showTransactions={isAdminView && authStatus?.isAdmin} key={selectedAccountId} account={selectedAccount} projection={projection?.forecastDetail} previous={projection?.previousSnapshot} error={error} />}
             {activePage === 'workflow' && isAdminView && authStatus?.isAdmin && selectedAccount ? (
               <VStack key={selectedAccountId} spacing={4} w="100%" align="stretch">
                 <ReconciliationWorkflow key={selectedAccountId} accountKey={selectedAccountId} />

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildMetadataMerge, detectDuplicateCandidates, normalizeReviewTransaction,
+  buildMetadataMerge, compareVenmoPayments, detectDuplicateCandidates, normalizeReviewTransaction,
 } from './duplicateReview';
 
 const tagNames = new Map([
@@ -38,6 +38,18 @@ const transaction = overrides => {
 const scan = (transactions, options = {}) => detectDuplicateCandidates({ transactions, ...options });
 
 describe('duplicate transaction detection', () => {
+  it('never offers different Venmo payment IDs as a duplicate pair', () => {
+    expect(scan([
+      transaction({ id: 1, source: 'api', payee: 'Georgette Seay', amount: '40', notes: 'Venmo transaction ID: 4750024103624748187' }),
+      transaction({ id: 2, source: 'plaid', payee: 'Georgette Seay', amount: '40', notes: 'Venmo transaction ID: 4744964393888275021' }),
+    ], { includeLow: true })).toEqual([]);
+  });
+
+  it('compares long IDs exactly and treats conflicting combined notes as ambiguous', () => {
+    expect(compareVenmoPayments('Venmo transaction ID: 4750024103624748187', 'Venmo transaction ID: 4750024103624748188')).toBe('different');
+    expect(compareVenmoPayments('Venmo transaction ID: 11; Venmo transaction ID: 12', 'Venmo transaction ID: 11')).toBe('ambiguous');
+    expect(compareVenmoPayments('Venmo transaction ID: 11', '')).toBe('unknown');
+  });
   it('classifies a close manual/imported pair with a similar payee as high confidence', () => {
     const candidates = scan([
       transaction({ id: 1, source: 'manual', payee: 'Spotify Family' }),

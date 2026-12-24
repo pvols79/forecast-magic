@@ -233,7 +233,7 @@ export const createFinancialAuditMcpServer = ({
 // audit connector never receives mutation tools or write credentials.
 export const createFinancialAuditWriteMcpServer = ({ clearances = new AuditClearanceService() } = {}) => {
   const server = new McpServer({ name: 'forecast-magic-clearance-write', version: '1.0.0' }, {
-    instructions: 'Only record or revoke a verified clearance when explicitly requested by the user. Verify fresh LM identity and bank evidence. Never clear recent import delays automatically. These operations change local audit and forecast settlement treatment, not LM transactions.',
+    instructions: 'Only record or revoke a verified clearance when explicitly requested by the user. Verify fresh LM identity and bank evidence. Never clear recent import delays automatically. These operations change local audit settlement only. Forecast cash flow and LM transactions remain unchanged.',
   });
   server.registerTool('list_verified_clearances', {
     description: 'Read existing clearances before or after an explicitly authorized write.',

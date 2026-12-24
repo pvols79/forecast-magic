@@ -50,7 +50,7 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
       fundType,
       allocationMode: 'scheduled',
       periodType: current.periodType === 'all-time' ? 'weekly' : current.periodType,
-      rolloverMode: 'none',
+      rolloverMode: 'full',
       rolloverCapCents: null,
       initialBalanceCents: 0,
       targetCents: null,
@@ -140,6 +140,14 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
               </FormControl>
             )}
           </Stack>
+        )}
+
+        {showPeriod && value.allocationMode === 'scheduled' && (
+          <FormControl>
+            <FormLabel>Last eligible allocation date (optional)</FormLabel>
+            <Input type="date" value={value.allocationEndDate || ''} onChange={event => set('allocationEndDate', event.target.value || null)} />
+            <ChakraText fontSize="sm">Leave blank to continue indefinitely. Ending contributions keeps the remaining balance.</ChakraText>
+          </FormControl>
         )}
 
         {showPeriod && (

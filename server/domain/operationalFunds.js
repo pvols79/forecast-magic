@@ -19,7 +19,7 @@ const isMappedTransaction = (fund, transaction, startDate, endDate, anchorDate) 
   if (!matchesFundSelectors(fund, transaction)) return false;
   if (transaction.amount === 0) return false;
   if (transaction.date < startDate || transaction.date > endDate) return false;
-  if (transaction.type === 'pending' && transaction.date < anchorDate) return false;
+  if (transaction.date > anchorDate) return false;
   return transaction.type === 'actual' || transaction.type === 'pending';
 };
 
@@ -113,6 +113,7 @@ const contributionForBoundary = (fund, remainingCents, date, anchorDate) => {
   // retroactively. Keep their amounts when replaying spending or adjustments.
   const recorded = date <= anchorDate && fund.recordedAllocationHistory?.find(entry => entry.periodStart === date);
   if (recorded) return recorded.allocationCents;
+  if (fund.allocationEndDate && date > fund.allocationEndDate) return 0;
   if (fund.scheduleStartedOn && date <= fund.scheduleStartedOn) return 0;
   if (allocationModeFor(fund) !== 'scheduled') return 0;
   if (fundTypeFor(fund) !== 'sinking' || fund.targetCents == null) return fund.allocationCents;
@@ -150,7 +151,7 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
     return recordPeriod(stateForPeriod(
       fund,
       currentPeriod,
-      initialPeriodAllocation(fund),
+      fundTypeFor(fund) === 'operating' ? contributionForBoundary(fund, 0, currentPeriod.start, anchorDate) : initialPeriodAllocation(fund),
       0,
       transactions,
       anchorDate,
@@ -164,7 +165,7 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
     period,
     fund.removedAllocationPeriods?.includes(period.start) ? 0
       : period.start === currentPeriod.start && fundTypeFor(fund) === 'operating' && !fund.recordedAllocationHistory?.some(entry => entry.periodStart === period.start)
-        ? fund.allocationCents
+        ? contributionForBoundary(fund, checkpoint.carryInCents, period.start, anchorDate)
         : checkpoint.allocationCents,
     checkpoint.carryInCents,
     transactions,
@@ -214,6 +215,8 @@ const publicFundState = (fund, state) => ({
   periodType: fund.periodType,
   periodStart: state.periodStart,
   periodEnd: state.periodEnd,
+  nextPeriodStart: getPeriodForDate(fund, state.periodStart).nextStart,
+  allocationEndDate: fund.allocationEndDate,
   targetCents: fund.targetCents,
   householdVisible: fund.householdVisible,
   categoryIds: fund.categoryIds,
@@ -251,7 +254,6 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
     {
       ...publicFundState(fund, state),
       balanceCents: state.balanceCents,
-      nextPeriodStart: getPeriodForDate(fund, state.periodStart).nextStart,
       projectedReserveCents: state.remainingCents,
     },
   ]));

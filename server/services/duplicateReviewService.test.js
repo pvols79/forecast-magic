@@ -248,6 +248,21 @@ describe('DuplicateReviewService', () => {
       payee: 'Other', externalId: 'email-1' })).toMatchObject({ shouldCreate: false, reason: 'exact_external_id' });
   });
 
+  it('allows the December 11 payment despite an earlier $40 payment to Georgette', async () => {
+    const { service } = setup();
+    service.lunchMoney.getRawTransactions.mockResolvedValue([raw({ id: 2563650355, source: 'plaid', date: '2026-12-07', amount: '40', payee: 'Georgette Seay', notes: 'Venmo transaction ID: 4744964393888275021' })]);
+    const result = await service.preflight({ accountKey: 'plaid:1', date: '2026-12-11', amount: 40, payee: 'Venmo - Georgette Seay', notes: 'Venmo Transaction ID: 4750024103624748187' });
+    expect(result.shouldCreate).toBe(true);
+    expect(result.amountDateMatches).toEqual([]);
+    expect(result.unrelatedAmountDateMatches[0].venmoPaymentComparison).toBe('different');
+  });
+
+  it('blocks a second email for the same Venmo payment even with a generic imported payee', async () => {
+    const { service } = setup();
+    service.lunchMoney.getRawTransactions.mockResolvedValue([raw({ source: 'plaid', amount: '40', payee: 'VENMO', notes: 'Venmo transaction ID: 4750024103624748187' })]);
+    expect(await service.preflight({ accountKey: 'plaid:1', date: '2026-08-14', amount: 40, payee: 'Georgette Seay', notes: 'Venmo\nTransaction ID\n4750024103624748187' })).toMatchObject({ shouldCreate: false });
+  });
+
   it('scans an explicit audit period rather than the UI default 30 days', async () => {
     const { service } = setup();
     const lunchMoney = service.lunchMoney;

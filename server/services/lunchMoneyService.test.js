@@ -145,7 +145,7 @@ describe('Forecast verified replacements', () => {
     source: 'manual', is_pending: true, tag_ids: [41] };
   const entry = { accountKey: 'plaid:5', transactionId: '42', reason: 'Retained replacement',
     snapshot: { date: '2026-09-05', amountCents: -7500, source: 'manual' } };
-  it('loads clearances in the real forecast read path and includes settled history exactly once', async () => {
+  it('loads audit context without changing forecast inputs', async () => {
     const list = vi.fn(() => [entry]);
     const service = new LunchMoneyService(undefined, { list });
     service.getRawTransactions = vi.fn(async () => [transaction]);
@@ -153,7 +153,7 @@ describe('Forecast verified replacements', () => {
     const events = await service.getTransactions('2026-09-01', '2026-10-16', '2026-10-16');
     expect(list).toHaveBeenCalledWith('plaid:5');
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ type: 'actual', balanceTreatment: 'included', isPending: false,
+    expect(events[0]).toMatchObject({ type: 'pending', balanceTreatment: 'unreflected', isPending: true,
       amount: -75, lmIsPending: true, effectiveStatus: 'cleared', tagNames: ['LM Manual'] });
     expect(transaction.is_pending).toBe(true);
   });
@@ -177,4 +177,14 @@ it('fetches every transaction page for long audit windows', async () => {
   expect(service.get).toHaveBeenLastCalledWith('/transactions', expect.objectContaining({
     offset: 2000, include_metadata: true, start_date: '2026-01-01', end_date: '2026-10-16',
   }));
+});
+
+it('respects schedule ends, inactive schedules and one match per linked occurrence', () => {
+  const service = new LunchMoneyService();
+  const item = { id: 14, amount: 50, plaid_account_id: 1, recurrence: { end_date: '2026-12-19' },
+    matches: { missing_transaction_dates: ['2026-12-17','2026-12-19','2026-12-21'],
+      found_transactions: [{ transaction_id: 42, date: '2026-12-16' }] } };
+  expect(service.normalizeRecurringItem(item).map(e => e.date)).toEqual(['2026-12-19']);
+  expect(service.normalizeRecurringItem({ ...item, status: 'inactive' })).toEqual([]);
+  expect(service.normalizeRecurringItem({ ...item, recurrence: {} })).toHaveLength(2);
 });
