@@ -25,6 +25,7 @@ COPY server ./server
 COPY --from=build \
   /app/src/availableToSpend.js \
   /app/src/projection.js \
+  /app/src/recurringMatch.js \
   /app/src/transactionBalance.js \
   /app/src/upcomingEvents.js \
   ./src/
@@ -35,6 +36,9 @@ EXPOSE 3000
 VOLUME ["/data"]
 
 USER node
+
+# Resolve the server imports against the production filesystem before shipping.
+RUN node --input-type=module -e "import './server/app.js'"
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(response => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1));"
