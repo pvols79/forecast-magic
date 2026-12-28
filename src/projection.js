@@ -47,9 +47,11 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
   if (options.endDate) projectionEndDate.setTime(new Date(`${options.endDate}T00:00:00Z`).getTime());
 
   const accountEvents = cashFlowEvents.filter(event => eventAffectsSelectedAccount(event, selectedAccount));
+  const baseline = selectedAccount.baseline;
   const satisfied = satisfiedProjections(accountEvents);
   const selectedApiEvents = accountEvents
     .filter(event => !satisfied.has(event))
+    .filter(event => event.balanceInference !== 'baseline')
     .filter(event => !(event.date <= anchorDate && event.balanceInference === 'observed-balance-change'))
     .filter(event => event.date <= getUTCDateString(projectionEndDate))
     .filter(event => event.type === 'recurring-projected'
@@ -78,10 +80,12 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
   const dailyBalances = [];
   const negativeBalanceAlerts = [];
   const syncedAccountBalance = parseFloat(selectedAccount.balance);
-  const startingBalance = Math.round((syncedAccountBalance + openingAdjustmentTotal) * 100) / 100;
+  const startingCents = baseline?.workingBalanceCents ?? Math.round(syncedAccountBalance * 100);
+  const startingBalance = (startingCents + Math.round(openingAdjustmentTotal * 100)) / 100;
   const openingBalance = {
     date: anchorDate,
     syncedAccountBalance,
+    ...(baseline && { baseline }),
     adjustmentEvents: openingAdjustmentEvents,
     adjustmentTotal: openingAdjustmentTotal,
     ledgerBalance: startingBalance,

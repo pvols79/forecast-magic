@@ -20,7 +20,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - Admin and read-only Household presentations
 - Admin-only review of likely placeholder/imported Lunch Money duplicates
 - Read-only financial health audits across Lunch Money, Capital One exports, n8n alerts, and Forecast Magic reservations
-- Admin Workflow reconciliation with automatic CSV/image analysis, two-way matching, saved reports, and potential concerns
+- Independent balance validation saved by a reconciliation chat; forecasts continue from live LM data
 - REST and MCP interfaces for conversational troubleshooting and automation
 - On-demand Admin or Household Daily Financial Highlight PDFs with share, download, and print actions
 - Persistent SQLite configuration for use across browsers and machines
@@ -42,7 +42,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - npm
 - A Lunch Money API key
 
-See [Reconciliation workflow](docs/reconciliation_workflow.md) for uploading Capital One/Venmo exports and pending screenshots. The Docker image includes local screenshot text extraction; uploads run automatically with optional corrections afterward.
+Reconciliation takes place in the dedicated chat. Its authenticated write connection can call `record_forecast_validation` after an explicitly authorized completed reconciliation. The forecast starts at that working balance and applies subsequent LM activity automatically. See [baseline rules](docs/reconciliation_workflow.md). The former in-app evidence-upload workflow is retired; stored evidence remains preserved.
 
 ## Install
 
@@ -125,7 +125,7 @@ Funds hidden from Household still reduce the Household available-to-spend value;
 
 The Admin Funds tab uses swipeable fund buttons with combined parent/sub-fund reservations, type, goal, and automatic-allocation status. No fund is selected initially. Selecting one reveals its existing settings, sub-funds, money controls, and register. A separate account-wide automatic-allocation history defaults to the last 30 days, includes archived/disabled funds and removed entries, and does not change when selecting a fund. It shows recorded history, not future projections. Sub-funds continue to require their own funding; a parent's auto-allocation goal applies to its own funding.
 
-The Admin Forecast Detail tab traces the current synced Lunch Money balance through opening adjustments, today's forecast activity, and parent/sub-fund reservations to available to spend. Expand the sections to inspect LM transactions (including future-dated records), recurring decisions, fund funding/spending, and future allocation projections. Its source range is shown explicitly; it is a calculation report, not a bank reconciliation.
+The Admin Forecast Detail tab traces the reconciled baseline or synced Lunch Money balance through opening adjustments, today's forecast activity, and parent/sub-fund reservations to available to spend. Expand the sections to inspect LM transactions (including future-dated records), recurring decisions, fund funding/spending, and future allocation projections. Its source range is shown explicitly; it is a calculation report, not a bank reconciliation.
 
 The **Admin Workflow** tab contains the cleanup workflow and Duplicate Review for the selected account. It is available only in Admin view. Switching to Household view or logging out returns to Forecast; workflow controls no longer appear on the forecast page.
 
@@ -145,9 +145,9 @@ Available to Spend = Projected Ledger Balance - Remaining Fund Allocations
 
 Actual matching Lunch Money spending reduces both the account balance and the matching Fund. Real pending or future-dated Lunch Money spending does the same on its transaction date. This prevents reserved spending from reducing available-to-spend twice. A Fund stops at zero, and spending beyond zero reduces available-to-spend normally. Recurring projections reserve ledger cash but do not draw down Funds.
 
-Forecast Magic uses the synced account balance and applies outstanding activity once. The current and previous three calendar months are queried along with the projection horizon. Previously observed outstanding rows extend the history window while needed. API and manual placeholders use `n8n_proc`, `LM Manual` or `LM_Manual` (also legacy pending tags). Native pending entries and LM recurring entries are included as adjustments. On first observation untagged past transactions are assumed included. A previously observed future manual entry stays effective when its date arrives. Reconciliation annotations are informational.
+Before the first reconciled baseline, Forecast Magic uses the synced account balance and applies outstanding activity once. The current and previous three calendar months are queried along with the projection horizon. Previously observed outstanding rows extend the history window while needed. API and manual placeholders use `n8n_proc`, `LM Manual` or `LM_Manual` (also legacy pending tags). Native pending entries and LM recurring entries are included as adjustments. On first observation untagged past transactions are assumed included. A previously observed future manual entry stays effective when its date arrives. Reconciliation annotations are informational.
 
-For current synced accounts the latest observation is stored locally in SQLite. It contains IDs, dates, amounts, hashed merchant names and inclusion signals. Unchanged outstanding entries can be inferred included when the entire same-direction group explains movement after newly imported rows, with a newer balance timestamp. A unique same-day, same-merchant, same-amount retained placeholder can also inherit inclusion when a previously observed import disappears and the balance stays fixed. These are estimates. Partial changes, missing imports and unobserved intervals can leave uncertainty. The confidence panel reports these risks without altering cash flow. It awards up to 30 points for synchronization, 25 for transaction checks, 20 for recurring items, 15 for funds and 10 for a successfully reconciled in-app report within seven days. A missing required response prevents scoring.
+For current synced accounts the latest observation is stored locally in SQLite. It contains IDs, dates, amounts, hashed merchant names and inclusion signals. Unchanged outstanding entries can be inferred included when the entire same-direction group explains movement after newly imported rows, with a newer balance timestamp. A unique same-day, same-merchant, same-amount retained placeholder can also inherit inclusion when a previously observed import disappears and the balance stays fixed. These are estimates. Partial changes, missing imports and unobserved intervals can leave uncertainty. The confidence score checks agreement between the running ledger and adjusted LM cash (40), freshness (20), possible duplicates (15), placeholders older than ten days (10), reconciliation within seven days (10), and fund coverage (5). A missing baseline earns no agreement or reconciliation points. Any outstanding warning prompts review, even at 90 or above. Scores below 70 indicate low confidence. Missing required responses prevent scoring.
 
 Each LM-linked payment may satisfy one occurrence. Matching prefers exact dates, then nearby dates within three days on the same account and recurring item. LM supplies projected dates and explicit schedule limits restrict them. Opening adjustments are calculated after matching.
 

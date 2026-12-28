@@ -1,3 +1,5 @@
+import { configureDatabase, closeDatabase } from '../db/database.js';
+import { runMigrations } from '../db/migrate.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -133,7 +135,7 @@ describe('Forecast Magic audit MCP server', () => {
     expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining([
       'list_verified_clearances', 'record_verified_clearance', 'revoke_verified_clearance',
     ]));
-    expect(tools).toHaveLength(3);
+    expect(tools).toHaveLength(5);
     expect(tools.find(tool => tool.name === 'record_verified_clearance').annotations.readOnlyHint).toBe(false);
     const input = { accountKey: 'plaid:1', transactionId: '42', confirmedPosted: true,
       reason: 'CSV row 3; sole retained representation of bank posting.' };
@@ -147,4 +149,31 @@ describe('Forecast Magic audit MCP server', () => {
     expect(clearances.revoke).toHaveBeenCalledWith('plaid:1', '42');
   });
 
+});
+
+it('saves a validation via write MCP and verifies it via both servers', async () => {
+  configureDatabase(':memory:');
+  try {
+    runMigrations();
+    const input = { accountKey: 'plaid:42', verifiedAt: new Date().toISOString(),
+      startDate: new Date().toISOString().slice(0,10), included: [['1', -4000]],
+      confirmedReconciled: true, workingBalanceCents: 2063652, reason: 'Test evidence' };
+    for (const [index, server] of [createFinancialAuditWriteMcpServer({ lunchMoney: {
+      settingsRepository: { get: () => 'UTC' },
+      getTransactions: async () => [{ accountKey: input.accountKey, transactionId: 1, date: input.startDate, amount: -40 }],
+    } }), createFinancialAuditMcpServer()].entries()) {
+      const client = new Client({ name: 'verification', version: '1' });
+      const [a,b] = InMemoryTransport.createLinkedPair();
+      connections.push(client, server);
+      await Promise.all([server.connect(b), client.connect(a)]);
+      const write = { name: 'record_forecast_validation', arguments: input };
+      if (!index) {
+        const first = await client.callTool(write);
+        expect(first.structuredContent.result.affectsBalance).toBe(true);
+        expect((await client.callTool(write)).structuredContent).toEqual(first.structuredContent);
+      } else expect((await client.listTools()).tools.map(t => t.name)).not.toContain(write.name);
+      const read = await client.callTool({ name: 'get_forecast_validation', arguments: { accountKey: input.accountKey } });
+      expect(read.structuredContent.result).toMatchObject({ verifiedAt: input.verifiedAt, workingBalanceCents: 2063652 });
+    }
+  } finally { closeDatabase(); }
 });

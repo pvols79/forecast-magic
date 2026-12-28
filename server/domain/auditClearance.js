@@ -1,4 +1,4 @@
-// Verified settlement affects audit reporting only.
+// Validated settlement is shared by audits and forecast opening balances.
 export const applyAuditClearance = (transaction, entries) => {
   if (!transaction) return transaction;
   const entry = entries.find(item => !item.revokedAt

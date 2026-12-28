@@ -46,7 +46,7 @@ describe('projectCashFlow', () => {
     expect(balanceOn(resolved, '2026-09-15')).toBeCloseTo(856.21);
   });
 
-  it('keeps verified replacement cash impact independent of audit annotations', () => {
+  it('treats verified replacements like imports before the first baseline', () => {
     const service = new LunchMoneyService();
     const raw = { id: 42, plaid_account_id: 1, date: '2026-09-05', amount: '75',
       payee: 'Retained payment', source: 'manual', is_pending: true, tag_ids: [1] };
@@ -59,8 +59,8 @@ describe('projectCashFlow', () => {
     expect(balanceOn(before, anchor)).toBe(2925);
     const verified = project(service.normalizeTransaction(raw, anchor, tags, [entry]));
     const imported = project(service.normalizeTransaction({ ...raw, source: 'plaid', is_pending: false, tag_ids: [] }, anchor));
-    expect(verified.dailyBalances).toEqual(before.dailyBalances);
-    expect(verified.openingBalance.adjustmentEvents).toHaveLength(1);
+    expect(verified.dailyBalances).toEqual(imported.dailyBalances);
+    expect(verified.openingBalance.adjustmentEvents).toHaveLength(0);
     expect(balanceOn(imported, anchor)).toBe(3000);
   });
 

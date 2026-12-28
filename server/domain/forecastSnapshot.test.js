@@ -24,7 +24,19 @@ describe('observed balances', () => {
     expect(next.projection.openingBalance.adjustmentEvents).toHaveLength(0);
     expect(run(15798.77, [], next.state).projection.openingBalance.ledgerBalance).toBe(15798.77);
   });
-  it('retains the full December opening and reserve calculation regardless of clearances', () => {
+  it('stops deducting a scheduled tagged replacement after verification and resumes on revocation', () => {
+    const raw = { id: 42, plaid_account_id: 1, date: today, amount: 40, source: 'api', tag_ids: [1] };
+    const entry = { transactionId: '42', accountKey: key, snapshot: { date: today, amountCents: -4000, source: 'api' } };
+    const event = (date, clearance) => service.normalizeTransaction(raw, date, tags, [clearance]);
+    const yesterday = '2026-12-18';
+    const scheduled = run(100, [event(yesterday, entry)], undefined, yesterday);
+    expect(scheduled.projection.dailyBalances[1].balance).toBe(60);
+    const verified = run(100, [event(today, entry)], scheduled.state);
+    expect(verified.projection.openingBalance.ledgerBalance).toBe(100);
+    const revoked = run(100, [event(today, { ...entry, revokedAt: today })], verified.state);
+    expect(revoked.projection.openingBalance.ledgerBalance).toBe(60);
+  });
+  it('keeps ordinary annotations from changing the December opening and reserve calculation', () => {
     const other = [100,34.29,88.77,47.11,21.86,246,54.22,117,64.50,23.56,88.73,11.28,32.63,17.55,239.27,60.03]
       .map((amount, i) => service.normalizeTransaction({ id: 10 + i, plaid_account_id: 1, date: today, amount,
         source: i ? 'api' : 'manual', tag_ids: [i ? 1 : 2] }, today, tags));

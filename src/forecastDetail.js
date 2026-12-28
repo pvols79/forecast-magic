@@ -23,3 +23,32 @@ export const allocationStatus = (fund, state) => {
   }
   return { label: 'Auto active', color: 'green' };
 };
+
+const cents = amount => Math.round(amount * 100);
+export function balanceWalkthrough(opening, events = []) {
+  const base = opening.baseline;
+  const start = base?.workingBalanceCents ?? cents(opening.syncedAccountBalance);
+  let running = start;
+  const adjustments = opening.adjustmentEvents || [];
+  const recurring = e => e.type === 'recurring-projected';
+  const groups = [
+    ['Deposits', adjustments.filter(e => !recurring(e) && !e.priorId && e.amount > 0)],
+    ['Withdrawals', adjustments.filter(e => !recurring(e) && !e.priorId && e.amount < 0)],
+    ['Settlement and amount changes', adjustments.filter(e => e.priorId)],
+    ['Unmatched bills due through today', adjustments.filter(e => recurring(e) && e.amount < 0)],
+    ['Unmatched deposits due through today', adjustments.filter(e => recurring(e) && e.amount > 0)],
+    ['Other activity today', opening.anchorDateEvents || []],
+  ];
+  const steps = groups.map(([label, items]) => {
+    const before = running;
+    const rows = items.map(e => {
+      running += cents(e.amount);
+      return { ...e, running };
+    });
+    return { label, rows, change: running - before, running };
+  });
+  const working = steps[2].running;
+  const outstanding = events.filter(e => e.date <= opening.date && e.lmOutstanding);
+  const adjusted = cents(opening.syncedAccountBalance) + outstanding.reduce((n,e) => n + cents(e.lmAmount), 0);
+  return { start, steps, working, outstanding, adjusted, difference: base ? working - adjusted : null };
+}

@@ -1,3 +1,5 @@
+import { LunchMoneyService } from '../services/lunchMoneyService.js';
+import { getForecastValidation, captureBaseline } from '../services/forecastValidationService.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { AuditClearanceService } from '../services/auditClearanceService.js';
 import { z } from 'zod';
@@ -66,6 +68,11 @@ export const createFinancialAuditMcpServer = ({
     name: 'forecast-magic-financial-audit',
     version: '1.2.0',
   }, { instructions: Object.values(reconciliationGuidance).join('\n') });
+
+  server.registerTool('get_forecast_validation', {
+    description: 'Read the latest independently reconciled working-balance checkpoint. A baselineDay identifies a saved forecast baseline.',
+    inputSchema: accountSchema, annotations: readOnlyAnnotations,
+  }, ({ accountKey }) => result(getForecastValidation(accountKey)));
 
   server.registerTool('list_verified_clearances', {
     title: 'List administrator-verified posted transactions',
@@ -231,10 +238,22 @@ export const createFinancialAuditMcpServer = ({
 
 // A separate endpoint/key exposes only explicit clearance actions. The normal
 // audit connector never receives mutation tools or write credentials.
-export const createFinancialAuditWriteMcpServer = ({ clearances = new AuditClearanceService() } = {}) => {
+export const createFinancialAuditWriteMcpServer = ({ lunchMoney = new LunchMoneyService(), clearances = new AuditClearanceService() } = {}) => {
   const server = new McpServer({ name: 'forecast-magic-clearance-write', version: '1.0.0' }, {
-    instructions: 'Only record or revoke a verified clearance when explicitly requested by the user. Verify fresh LM identity and bank evidence. Never clear recent import delays automatically. These operations change local audit settlement only. Forecast cash flow and LM transactions remain unchanged.',
+    instructions: 'Only record or revoke a verified clearance when explicitly requested by the user. Verify fresh LM identity and bank evidence. Never clear recent import delays automatically. These operations change local audit settlement only. Only save a forecast baseline after successful authorized reconciliation. LM stays unchanged.',
   });
+  server.registerTool('record_forecast_validation', {
+    description: 'Establish the forecast opening from a passed bank reconciliation before fund reservations. Include all LM [string ID, signed integer cents] pairs from startDate through the evidence day including individual split children and outstanding commitments. Exclude future dates. Server checks the live register.',
+    inputSchema: z.object({ accountKey: z.string().regex(/^plaid:\d+$/),
+      startDate: z.string().date(), included: z.array(z.tuple([z.string().regex(/^\d+$/), z.number().int().safe()])).min(1),
+      verifiedAt: z.string().datetime({ offset: true }), workingBalanceCents: z.number().int().safe(),
+      reason: z.string().trim().min(1).max(4000), confirmedReconciled: z.literal(true) }),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async input => result(await captureBaseline(input, lunchMoney)));
+  server.registerTool('get_forecast_validation', {
+    description: 'Read back the saved balance validation. This does not alter the forecast balance.',
+    inputSchema: accountSchema, annotations: readOnlyAnnotations,
+  }, ({ accountKey }) => result(getForecastValidation(accountKey)));
   server.registerTool('list_verified_clearances', {
     description: 'Read existing clearances before or after an explicitly authorized write.',
     inputSchema: accountSchema, annotations: readOnlyAnnotations,

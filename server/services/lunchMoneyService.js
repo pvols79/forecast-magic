@@ -1,3 +1,4 @@
+import { getDatabase } from '../db/database.js';
 import { forecastLedger, forecastStart } from './forecastLedger.js';
 import { matchOccurrences } from '../../src/recurringMatch.js';
 import axios from 'axios';
@@ -157,7 +158,8 @@ export class LunchMoneyService {
       source: lunchMoneySource, isPending: Boolean(transaction.is_pending),
       pendingExplanation: { nativePending: Boolean(transaction.is_pending) },
     }, clearances);
-    const verified = Boolean(settlement.auditClearance);
+    const verified = Boolean(settlement.auditClearance) && transaction.date <= anchorDate;
+    const pending = !verified && Boolean(transaction.is_pending);
     return {
       id: `transaction:${transaction.id}`,
       accountId: id,
@@ -166,13 +168,15 @@ export class LunchMoneyService {
       date: transaction.date,
       description: transaction.payee || transaction.notes || 'Transaction',
       amount: -toNumber(transaction.to_base ?? transaction.amount),
-      type: transaction.date > anchorDate ? 'future' : transaction.is_pending ? 'pending' : 'actual',
+      type: transaction.date > anchorDate ? 'future' : pending ? 'pending' : 'actual',
       transactionId: transaction.id,
+      bankId: transaction.plaid_metadata?.transaction_id,
+      pendingId: transaction.plaid_metadata?.pending_transaction_id,
       createdAt: transaction.created_at || null,
       updatedAt: transaction.updated_at || null,
       recurringId: transaction.recurring_id,
       lunchMoneySource,
-      balanceTreatment: getTransactionBalanceTreatment({
+      balanceTreatment: verified ? settlement.balanceTreatment : getTransactionBalanceTreatment({
         accountSource: source,
         lunchMoneySource,
         isPending: Boolean(transaction.is_pending),
@@ -181,8 +185,8 @@ export class LunchMoneyService {
       categoryId: transaction.category_id,
       tagIds,
       tagNames,
-      isPending: Boolean(transaction.is_pending),
-      is_pending: Boolean(transaction.is_pending),
+      isPending: pending,
+      is_pending: pending,
       ...(verified ? { auditClearance: settlement.auditClearance, lmIsPending: Boolean(transaction.is_pending), effectiveStatus: 'cleared' } : {}),
       ...(settlement.clearanceNeedsReview ? { clearanceNeedsReview: true } : {}),
     };
@@ -314,7 +318,7 @@ export class LunchMoneyService {
 
   async getTransactions(startDate, endDate, anchorDate = startDate) {
     const [transactions, tags] = await Promise.all([
-      this.getRawTransactions(startDate, endDate),
+      this.getRawTransactions(startDate, endDate, { includeMetadata: true }),
       this.getTags(),
     ]);
     const tagNamesById = new Map(tags.map(tag => [tag.id, tag.name]));
@@ -411,7 +415,12 @@ export class LunchMoneyService {
     return true;
   }
 
-  async getRecurringData(startDate, endDate) {
+  async getRecurringData(startDate, endDate, { forecast = false } = {}) {
+    // LM returns schedules across accounts. Re-query past misses until LM
+    // resolves them, even after the ordinary lookback moves forward.
+    const db = forecast && getDatabase();
+    const prior = db && db.prepare('SELECT earliest_missing FROM forecast_recurring_window').get()?.earliest_missing;
+    if (prior && prior < startDate) startDate = prior;
     const params = { start_date: startDate, end_date: endDate };
     let items;
     try {
@@ -422,8 +431,15 @@ export class LunchMoneyService {
       const data = await this.get('/recurring_items', params);
       items = unwrapList(data, 'recurring_items');
     }
+    const events = items.flatMap(item => this.normalizeRecurringItem(item));
+    if (db && (!prior || (prior >= startDate && prior <= endDate))) {
+      const earliest = events.map(event => event.date).sort()[0];
+      if (!prior && earliest) db.prepare('INSERT OR IGNORE INTO forecast_recurring_window VALUES (1, ?)').run(earliest);
+      else if (prior && earliest) db.prepare('UPDATE forecast_recurring_window SET earliest_missing=? WHERE earliest_missing=?').run(earliest, prior);
+      else if (prior) db.prepare('DELETE FROM forecast_recurring_window WHERE earliest_missing=?').run(prior);
+    }
     return {
-      events: items.flatMap(item => this.normalizeRecurringItem(item)),
+      events,
       occurrences: items.flatMap(item => this.normalizeRecurringOccurrences(item)),
     };
   }

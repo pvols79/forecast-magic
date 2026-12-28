@@ -35,6 +35,11 @@ export const applyOperationalFunds = (ledgerProjection, operationalFundProjectio
 
   return {
     ...ledgerProjection,
+    fundsComplete: dailyBalances.every(day => {
+      const data = fundDays.get(day.date);
+      return Number.isSafeInteger(data?.totalReservedCents) && data.totalReservedCents >= 0 &&
+        Array.isArray(data.funds) && (!operationalFundProjection.currentFunds?.length || data.funds.length > 0);
+    }),
     ledgerDailyBalances: ledgerProjection.dailyBalances,
     dailyBalances,
     negativeBalanceAlerts,

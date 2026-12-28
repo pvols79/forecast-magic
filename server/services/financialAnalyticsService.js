@@ -58,7 +58,7 @@ export class FinancialAnalyticsService {
     const [{ account, transactions }, categories, recurringData, fundProjection] = await Promise.all([
       loadLedger(),
       this.lunchMoney.getCategories(),
-      this.lunchMoney.getRecurringData(recurringLookback(anchorDate), projectionEndDate),
+      this.lunchMoney.getRecurringData(recurringLookback(anchorDate), projectionEndDate, { forecast: true }),
       this.fundService.getProjection(accountKey, anchorDate, projectionEndDate),
     ]);
     const recurringEvents = recurringData.events;

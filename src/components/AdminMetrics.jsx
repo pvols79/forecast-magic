@@ -11,8 +11,8 @@ const AdminMetrics = ({ openingBalance, ninetyDayLow }) => {
     <Box bg={bg} borderRadius="md" borderWidth="1px" boxShadow="sm" px={{ base: 4, lg: 5 }} py={3}>
       <SimpleGrid columns={{ base: 2, md: 3, xl: 7 }} spacing={{ base: 3, lg: 5 }}>
         <Stat>
-          <StatLabel>Synced Account Balance</StatLabel>
-          <StatNumber fontSize="lg">{formatCurrency(openingBalance.syncedAccountBalance)}</StatNumber>
+          <StatLabel>{openingBalance.baseline ? 'Reconciled Baseline' : 'Synced Account Balance'}</StatLabel>
+          <StatNumber fontSize="lg">{formatCurrency(openingBalance.baseline ? openingBalance.baseline.workingBalanceCents / 100 : openingBalance.syncedAccountBalance)}</StatNumber>
         </Stat>
         <Stat>
           <StatLabel>Opening Adjustments</StatLabel>

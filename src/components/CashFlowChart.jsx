@@ -140,7 +140,8 @@ const CashFlowChart = ({ data, keyEvents, projectionDays = [], openingBalance, s
             const details = [];
             if (showOpeningDetails && openingBalance?.date === date) {
               details.push('', 'Opening Reconciliation');
-              details.push(`Synced account balance: ${formatCurrency(openingBalance.syncedAccountBalance)}`);
+              if (openingBalance.baseline) details.push('Reconciled baseline ' + formatCurrency(openingBalance.baseline.workingBalanceCents / 100));
+              else details.push(`Synced account balance: ${formatCurrency(openingBalance.syncedAccountBalance)}`);
               if (openingBalance.adjustmentEvents.length > 0) {
                 details.push('', 'Opening Adjustments');
                 openingBalance.adjustmentEvents.forEach(event => {

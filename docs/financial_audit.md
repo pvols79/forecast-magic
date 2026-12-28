@@ -417,7 +417,7 @@ Date, amount or source changes invalidate application of the override and set
 
 New saved audit runs honor clearances and retain their evidence. Existing saved
 runs are historical snapshots and are not rewritten; use live reconciliation
-data or run a new audit for current status. Forecast cash calculations are independent of those annotations. LM records are unchanged. Register management currently uses the admin API,
+data or run a new audit for current status. The forecast treats verified replacements dated through the forecast day as already included in the synced balance. LM records are unchanged. Register management currently uses the admin API,
 not a dashboard form. Read-only audit tokens cannot create or revoke entries. The write-key MCP endpoint can do so after explicit user authorization.
 
 

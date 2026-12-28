@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 
-// Keep the latest observation of each account. Reconciliation annotations and
-// mutable review status are deliberately absent from the cash calculation.
+// Keep the latest observation of each account. Ordinary review status does not establish settlement.
 const cents = n => Math.round(n * 100);
 const total = rows => rows.reduce((sum, row) => sum + row.cents, 0);
 const merchant = event => event.description
@@ -15,7 +14,7 @@ function observation(t, today, prior) {
   const imported = t.lunchMoneySource === 'plaid' && !t.isPending;
   const matched = t.tagNames?.some(tag => tag.toLowerCase() === 'matched_import');
   // A scheduled manual entry must not disappear at midnight.
-  const outstanding = !imported && (t.balanceTreatment === 'unreflected' ||
+  const outstanding = !imported && !t.auditClearance && (t.balanceTreatment === 'unreflected' ||
     (same && old.scheduled && !matched));
   const tracked = Boolean(!future && outstanding && t.lunchMoneySource !== 'recurring');
   return { id, date: t.date, cents: cents(t.amount), merchant: merchant(t), imported, future, tracked,

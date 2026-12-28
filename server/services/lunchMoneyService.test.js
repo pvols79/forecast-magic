@@ -145,7 +145,7 @@ describe('Forecast verified replacements', () => {
     source: 'manual', is_pending: true, tag_ids: [41] };
   const entry = { accountKey: 'plaid:5', transactionId: '42', reason: 'Retained replacement',
     snapshot: { date: '2026-09-05', amountCents: -7500, source: 'manual' } };
-  it('loads audit context without changing forecast inputs', async () => {
+  it('honors verified settlement while preserving original LM flags and tags', async () => {
     const list = vi.fn(() => [entry]);
     const service = new LunchMoneyService(undefined, { list });
     service.getRawTransactions = vi.fn(async () => [transaction]);
@@ -153,7 +153,7 @@ describe('Forecast verified replacements', () => {
     const events = await service.getTransactions('2026-09-01', '2026-10-16', '2026-10-16');
     expect(list).toHaveBeenCalledWith('plaid:5');
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ type: 'pending', balanceTreatment: 'unreflected', isPending: true,
+    expect(events[0]).toMatchObject({ type: 'actual', balanceTreatment: 'included', isPending: false, is_pending: false,
       amount: -75, lmIsPending: true, effectiveStatus: 'cleared', tagNames: ['LM Manual'] });
     expect(transaction.is_pending).toBe(true);
   });
