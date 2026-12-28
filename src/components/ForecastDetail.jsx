@@ -1,4 +1,4 @@
-import { balanceWalkthrough } from '../forecastDetail';
+import { balanceWalkthrough, dailyMovement, periodOpening } from '../forecastDetail';
 import {
   Badge, Box, Heading, HStack, Table, Tbody, Td, Text, Th, Thead, Tr, VStack, useColorModeValue,
 } from '@chakra-ui/react';
@@ -18,11 +18,11 @@ const decision = event => event.priorId
   'recurring-satisfied': 'Skipped: an LM transaction satisfies this recurring occurrence',
 })[event.modelTreatment] || event.modelTreatment;
 
-const ReportTable = ({ headers, rows }) => {
+const ReportTable = ({ headers, rows, numericFrom = headers.length - 2 }) => {
   const bg = useColorModeValue('white', 'gray.700');
   return !rows.length ? <Text color="gray.500" mt={3}>None in the queried range.</Text> :
-    <Box overflow="auto" maxH="440px" mt={3}><Table size="sm"><Thead position="sticky" top={0} bg={bg} zIndex={1}><Tr>{headers.map((header, index) => <Th key={header} isNumeric={index >= headers.length - 2}>{header}</Th>)}</Tr></Thead><Tbody>
-      {rows.map((row, index) => <Tr key={index}>{row.map((cell, column) => <Td key={column} isNumeric={column >= headers.length - 2} whiteSpace={column >= headers.length - 2 ? 'nowrap' : undefined}>{cell}</Td>)}</Tr>)}
+    <Box overflow="auto" maxH="440px" mt={3}><Table size="sm"><Thead position="sticky" top={0} bg={bg} zIndex={1}><Tr>{headers.map((header, index) => <Th key={header} isNumeric={index >= numericFrom}>{header}</Th>)}</Tr></Thead><Tbody>
+      {rows.map((row, index) => <Tr key={index}>{row.map((cell, column) => <Td key={column} isNumeric={column >= numericFrom} whiteSpace={column >= numericFrom ? 'nowrap' : undefined}>{cell}</Td>)}</Tr>)}
     </Tbody></Table></Box>;
 };
 
@@ -36,8 +36,9 @@ const ForecastDetail = ({ projection, account }) => {
   if (!projection?.openingBalance) return null;
   const opening = projection.openingBalance;
   const events = projection.eventDecisions || [];
-  const lmEvents = events.filter(event => event.type !== 'recurring-projected');
-  const recurringEvents = events.filter(event => event.type === 'recurring-projected');
+  const visibleEvents = events.filter(event => event.modelTreatment !== 'outside-horizon');
+  const lmEvents = visibleEvents.filter(event => event.type !== 'recurring-projected');
+  const recurringEvents = visibleEvents.filter(event => event.type === 'recurring-projected');
   const fundRoots = projection.operationalFunds || [];
   const funds = fundRoots.flatMap(root => [{ ...root, displayName: root.name }, ...(root.children || []).map(child => ({ ...child, displayName: `${root.name} → ${child.name}` }))]);
   const allocations = projection.dailyBalances.flatMap(day => (day.operationalFundAnnotations || []).map(row => ({ ...row, date: day.date })));
@@ -93,6 +94,13 @@ const ForecastDetail = ({ projection, account }) => {
     </Box>
     <Box bg={bg} borderWidth="1px" borderRadius="md" p={{ base: 4, lg: 5 }}>
       <Heading size="md" mb={3}>Transaction and fund details</Heading>
+      <Section title="Daily balances from the chart">
+        <Text fontSize="sm">Previous available plus account activity and the change in available cash from fund reservations equals the chart balance.</Text>
+        <ReportTable numericFrom={1} headers={['Date', 'Previous available', 'Account activity', 'Fund impact', 'Available']} rows={projection.dailyBalances.slice(1).map((day, index) => {
+          const move = dailyMovement(projection.dailyBalances, index + 1);
+          return [day.date, money(move.previousAvailable), signed(move.activity / 100), signed(move.fundImpact / 100), money(move.available)];
+        })} />
+      </Section>
       <Section title={`Lunch Money transactions · ${lmEvents.length} records, including future-dated`}>
         <Text fontSize="sm" color="gray.500" mt={2}>The model applies outstanding activity once. Audit annotations do not change these amounts. The amount column shows the full transaction. Today’s impact shows only the change applied to the starting balance.</Text>
         <ReportTable headers={['Activity / source', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(lmEvents)} />
@@ -100,11 +108,12 @@ const ForecastDetail = ({ projection, account }) => {
       <Section title={`Recurring forecasts · ${recurringEvents.length} supplied missing occurrences`}>
         <ReportTable headers={['Occurrence', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(recurringEvents)} />
         <Heading size="sm" mt={4}>Recurring schedule decisions</Heading>
+        <Text fontSize="sm">Lunch Money can list the scheduled date and the linked payment date separately. Only projected amounts affect the forecast again. Today’s impact excludes future dates.</Text>
         <ReportTable headers={['Occurrence', 'Model treatment', 'Scheduled amount', 'Today’s impact']} rows={(projection.recurringOccurrences || []).map(row => {
-          const event = recurringEvents.find(event => event.recurringId === row.recurringId && event.date === row.date);
-          const treatment = event ? decision(event) : row.status === 'matched' ? `Matched by Lunch Money${row.transactionId ? ` to LM #${row.transactionId}` : ''}; no extra prediction`
-            : row.status === 'missing' ? 'No prediction: nearby found transaction satisfies this occurrence (within 3 days)' : 'LM expected occurrence; not supplied as missing';
-          return [`${row.date} · ${row.description}`, treatment, signed(row.amount), signed(event?.todayImpact)];
+          const event = recurringEvents.find(event => String(event.recurringId) === String(row.recurringId) && event.date === row.date);
+          const treatment = event ? decision(event) : row.status === 'matched' ? `Linked payment${row.transactionId ? ` · LM #${row.transactionId}` : ''} · no extra projection`
+            : row.status === 'missing' ? 'No prediction: nearby found transaction satisfies this occurrence (within 3 days)' : 'Scheduled date only · LM reports no missing payment';
+          return [`${row.date} · ${row.description} · #${row.recurringId}`, treatment, signed(row.amount), signed(event?.todayImpact)];
         })} />
       </Section>
       <Section title={`Fund reservations · ${formatCurrency(opening.reservedOperationalFunds)} held today`}>
@@ -125,9 +134,9 @@ const ForecastDetail = ({ projection, account }) => {
         ]))} />
       </Section>
       <Section title={`Future fund period changes · ${allocations.length} occurrences`}>
-        <Text fontSize="sm" color="gray.500" mt={2}>These are model projections, not posted bank transactions. New contributions reserve cash on their occurrence date; carry-in is already held. Zero contributions may reflect a reached goal, an ended schedule, a manual schedule, or a removed occurrence.</Text>
-        <ReportTable headers={['Date / fund', 'Source', 'New allocation', 'Carry-in']} rows={allocations.map(row => [
-          `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.allocationCents), money(row.carryInCents),
+        <Text fontSize="sm" color="gray.500" mt={2}>Period opening combines the amount already held with the new allocation before same-day spending or adjustments. Only the new allocation reduces available cash. Zero contributions may reflect a reached goal, an ended schedule, a manual schedule, or a removed occurrence.</Text>
+        <ReportTable numericFrom={2} headers={['Date / fund', 'Source', 'Carry-in', 'New allocation', 'Period opening']} rows={allocations.map(row => [
+          `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.carryInCents), money(row.allocationCents), money(periodOpening(row)),
         ])} />
       </Section>
       <Section title={`Future spending against funds · ${drawdowns.length} changes`}>

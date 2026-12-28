@@ -52,3 +52,20 @@ export function balanceWalkthrough(opening, events = []) {
   const adjusted = cents(opening.syncedAccountBalance) + outstanding.reduce((n,e) => n + cents(e.lmAmount), 0);
   return { start, steps, working, outstanding, adjusted, difference: base ? working - adjusted : null };
 }
+
+// Explain consecutive model outputs, including releases and manual fund changes.
+export function dailyMovement(days, index) {
+  const previous = days[index - 1];
+  const current = days[index];
+  if (!previous || !current) return null;
+  return {
+    previousAvailable: cents(previous.availableBalance),
+    activity: cents(current.ledgerBalance) - cents(previous.ledgerBalance),
+    fundImpact: cents(previous.reservedOperationalFunds) - cents(current.reservedOperationalFunds),
+    available: cents(current.availableBalance),
+  };
+}
+
+export function periodOpening(row) {
+  return row.resultingRemainingCents ?? row.carryInCents + row.allocationCents;
+}

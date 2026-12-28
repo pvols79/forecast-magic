@@ -1,3 +1,4 @@
+import { dailyMovement, periodOpening } from '../forecastDetail';
 import { Line } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -131,11 +132,11 @@ const CashFlowChart = ({ data, keyEvents, projectionDays = [], openingBalance, s
             return label;
           },
           afterLabel: function(context) {
-            const date = context.label;
+            const date = projectionDays[context.dataIndex]?.date ?? context.label;
             const dataIndex = context.dataIndex;
             const transactionsForDate = keyEvents.filter(event => event.date === date && !event.is_subtotal);
             const projectionDay = projectionDays.find(day => day.date === date);
-            const previousProjectionDay = dataIndex > 0 ? projectionDays[dataIndex - 1] : null;
+            const movement = dailyMovement(projectionDays, dataIndex);
             const boundaryAnnotations = projectionDay?.operationalFundAnnotations || [];
             const details = [];
             if (showOpeningDetails && openingBalance?.date === date) {
@@ -159,30 +160,18 @@ const CashFlowChart = ({ data, keyEvents, projectionDays = [], openingBalance, s
               details.push(`Fund Allocations reserved: -${formatCurrency(openingBalance.reservedOperationalFunds)}`);
               details.push(`Available to Spend: ${formatCurrency(openingBalance.availableToSpend)}`);
             }
-            if (dataIndex > 0) {
-              const previousAvailable = Number(context.dataset.data[dataIndex - 1]);
-              const accountActivity = transactionsForDate.reduce(
-                (sum, event) => sum + Number(event.amount || 0),
-                0
-              );
-              const previousReserved = Number(previousProjectionDay?.reservedOperationalFunds || 0);
-              const currentReserved = Number(projectionDay?.reservedOperationalFunds || 0);
-              const fundImpact = previousReserved - currentReserved;
-              if (accountActivity !== 0 || fundImpact !== 0) {
-                details.push('Daily Reconciliation');
-                details.push(`Previous available: ${formatCurrency(previousAvailable)}`);
-                details.push(`Account activity: ${formatEventAmount({ amount: accountActivity })}`);
-                details.push(`Fund Allocation impact: ${formatEventAmount({ amount: fundImpact })}`);
-              }
+            if (movement && (movement.activity || movement.fundImpact)) {
+              details.push('Daily Reconciliation');
+              details.push(`Previous available: ${formatCurrency(movement.previousAvailable / 100)}`);
+              details.push(`Account activity: ${formatEventAmount({ amount: movement.activity / 100 })}`);
+              details.push(`Fund Allocation impact: ${formatEventAmount({ amount: movement.fundImpact / 100 })}`);
             }
             if (boundaryAnnotations.length > 0) {
               details.push('Period Changes');
               boundaryAnnotations.forEach(annotation => {
-                const change = `${annotation.name}: ${formatCurrency(annotation.allocationCents / 100)} newly reserved`;
-                const rollover = annotation.carryInCents > 0
-                  ? `; ${formatCurrency(annotation.carryInCents / 100)} rolled forward`
-                  : '';
-                details.push(`${change}${rollover}`);
+                const source = annotation.sourceFundName || annotation.name;
+                details.push(`${source}: ${formatCurrency(annotation.carryInCents / 100)} carried + ${formatCurrency(annotation.allocationCents / 100)} new`);
+                details.push(`Period opening: ${formatCurrency(periodOpening(annotation) / 100)}`);
               });
             }
             transactionSections.forEach(section => {

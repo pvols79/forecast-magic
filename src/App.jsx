@@ -195,6 +195,7 @@ function App() {
   const handleGenerateProjection = useCallback(async () => {
     if (!selectedAccountId || !projectionHorizon || !settings?.timezone) return;
     const requestId = ++projectionRequest.current;
+    const requestedAt = new Date().toISOString();
     setLoading(true);
     setProjection(null);
     setError(null);
@@ -219,14 +220,15 @@ function App() {
       ), fundProjection);
       const fullProjection = build(modelEndDate);
       if (requestId !== projectionRequest.current) return;
+      const selectedProjection = modelEndDate === endDate ? fullProjection : build(endDate);
       setProjection({
-        ...(modelEndDate === endDate ? fullProjection : build(endDate)),
+        ...selectedProjection,
         ninetyDayLow: getNinetyDayLow(fullProjection.dailyBalances, startDate),
         account: ledger.account,
         forecastDetail: {
-          ...fullProjection, validation: ledger.validation, balanceUncertain: ledger.balanceUncertain, gapCents: ledger.gapCents, queryStartDate: ledger.startDate || queryStartDate, queryEndDate: modelEndDate,
-          generatedAt: new Date().toISOString(),
-          recurringOccurrences: (recurringData.occurrences || []).filter(event => event.accountKey === selectedAccountId),
+          ...selectedProjection, validation: ledger.validation, balanceUncertain: ledger.balanceUncertain, gapCents: ledger.gapCents, queryStartDate: ledger.startDate || queryStartDate, queryEndDate: modelEndDate,
+          requestedAt, generatedAt: new Date().toISOString(),
+          recurringOccurrences: (recurringData.occurrences || []).filter(event => event.accountKey === selectedAccountId && event.date <= endDate),
         },
       });
     } catch (projectionError) {
@@ -320,11 +322,11 @@ function App() {
 
             {selectedAccountId && <HStack role="navigation" aria-label="Main views" flexWrap="wrap">
               <Button colorScheme={activePage === 'forecast' ? 'blue' : 'gray'} variant={activePage === 'forecast' ? 'solid' : 'ghost'} onClick={() => setActivePage('forecast')}>Forecast</Button>
-              <Button colorScheme={activePage === 'funds' ? 'blue' : 'gray'} variant={activePage === 'funds' ? 'solid' : 'ghost'} onClick={() => setActivePage('funds')}>Funds</Button>
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'detail' ? 'blue' : 'gray'} variant={activePage === 'detail' ? 'solid' : 'ghost'} onClick={() => setActivePage('detail')}>Forecast Detail</Button>}
+              <Button colorScheme={activePage === 'funds' ? 'blue' : 'gray'} variant={activePage === 'funds' ? 'solid' : 'ghost'} onClick={() => setActivePage('funds')}>Funds</Button>
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'workflow' ? 'blue' : 'gray'} variant={activePage === 'workflow' ? 'solid' : 'ghost'} onClick={() => setActivePage('workflow')}>Admin Workflow</Button>}
             </HStack>}
-            {selectedAccount && ['forecast', 'detail'].includes(activePage) && !loading && <ForecastConfidence key={selectedAccountId} account={selectedAccount} projection={projection?.forecastDetail} error={error} />}
+            {selectedAccount && ['forecast', 'detail'].includes(activePage) && !loading && <ForecastConfidence onRefresh={handleGenerateProjection} key={selectedAccountId} account={selectedAccount} projection={projection?.forecastDetail} error={error} />}
             {activePage === 'workflow' && isAdminView && authStatus?.isAdmin && selectedAccount ? (
               <VStack key={selectedAccountId} spacing={4} w="100%" align="stretch">
                 <AdminWorkflow
@@ -365,7 +367,7 @@ function App() {
                   <Box px={{ base: 4, lg: 5 }}>
                     <NegativeBalanceAlerts alerts={projection.negativeBalanceAlerts} />
                   </Box>
-                  <KeyEvents events={projection.keyEvents} historicalMissedEvents={projection.historicalMissedEvents} />
+                  <KeyEvents days={projection.dailyBalances} events={projection.keyEvents} historicalMissedEvents={projection.historicalMissedEvents} />
                 </Box>
               </VStack>
             ) : (

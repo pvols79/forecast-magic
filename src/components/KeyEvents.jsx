@@ -5,54 +5,24 @@ import {
 } from '@chakra-ui/react';
 import { FaChevronLeft, FaChevronRight } from 'react-icons/fa';
 import { formatCurrency } from '../utils';
-import { selectUpcomingEvents } from '../upcomingEvents';
+import { getEventStatus, selectUpcomingEvents } from '../upcomingEvents';
 import { differenceInCalendarDays, format, parse } from 'date-fns';
 
-const formatEventDate = (date) => {
-  const parsedDate = parse(date, 'yyyy-MM-dd', new Date());
-  const daysAway = differenceInCalendarDays(parsedDate, new Date());
-
-  if (daysAway === 0) return 'Today';
-  if (daysAway === 1) return 'Tomorrow';
-  if (daysAway === -1) return 'Yesterday';
-  if (daysAway > 1 && daysAway <= 7) return `In ${daysAway} days`;
-  if (daysAway < -1 && daysAway >= -7) return `${Math.abs(daysAway)} days ago`;
-
-  return format(parsedDate, 'MMM d, yyyy');
+const formatEventDate = (event, today) => {
+  const days = differenceInCalendarDays(parse(event.date, 'yyyy-MM-dd', new Date()), parse(today, 'yyyy-MM-dd', new Date()));
+  if (!days) return 'Due today';
+  if (days < 0) return Math.abs(days) + (days === -1 ? ' day' : ' days') + ' past due';
+  return days === 1 ? 'In 1 day' : 'In ' + days + ' days';
 };
 
-const formatPastDueDate = (date) => {
-  const parsedDate = parse(date, 'yyyy-MM-dd', new Date());
-  const daysPastDue = Math.max(0, differenceInCalendarDays(new Date(), parsedDate));
-
-  if (daysPastDue === 0) return 'Due today';
-  if (daysPastDue === 1) return '1 day past due';
-  return `${daysPastDue} days past due`;
-};
-
-const getLocalDateString = (date) => {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-};
-
-const getEventStatus = event => {
-  if (event.is_historical_missed) return { label: 'Past due', scheme: 'orange' };
-  if (event.type === 'recurring-projected') return { label: 'Recurring', scheme: 'blue' };
-  if (event.type === 'pending') return { label: 'Pending', scheme: 'yellow' };
-  if (event.type === 'future') return { label: 'Scheduled', scheme: 'purple' };
-  return null;
-};
-
-const KeyEventCard = ({ event }) => {
+const KeyEventCard = ({ event, today }) => {
   const cardBg = useColorModeValue('white', 'gray.700');
   const mutedColor = useColorModeValue('gray.600', 'gray.300');
   const incomeColor = useColorModeValue('green.600', 'green.300');
   const expenseColor = useColorModeValue('red.600', 'red.300');
   const amount = event.amount;
   const status = getEventStatus(event);
-  const relativeDate = event.is_historical_missed ? formatPastDueDate(event.date) : formatEventDate(event.date);
+  const relativeDate = formatEventDate(event, today);
   const absoluteDate = format(parse(event.date, 'yyyy-MM-dd', new Date()), 'MMM d, yyyy');
 
   return (
@@ -77,7 +47,7 @@ const KeyEventCard = ({ event }) => {
         </ChakraText>
         {typeof event.balance === 'number' && (
           <Box textAlign="right">
-            <ChakraText fontSize="xs" color={mutedColor}>Balance</ChakraText>
+            <ChakraText fontSize="xs" color={mutedColor}>{event.balanceLabel || 'Available'}</ChakraText>
             <ChakraText fontSize="sm" fontWeight="semibold">{formatCurrency(event.balance)}</ChakraText>
           </Box>
         )}
@@ -86,14 +56,13 @@ const KeyEventCard = ({ event }) => {
   );
 };
 
-const KeyEventCarousel = ({ events, historicalMissedEvents }) => {
+const KeyEventCarousel = ({ events, historicalMissedEvents, days }) => {
   const track = useRef(null);
   const reducedMotion = usePrefersReducedMotion();
   const [position, setPosition] = useState({ start: 0, end: 0, atStart: true, atEnd: false });
-  const carouselEvents = useMemo(() => {
-    const today = getLocalDateString(new Date());
-    return selectUpcomingEvents(events, historicalMissedEvents, today);
-  }, [events, historicalMissedEvents]);
+  const today = days[0]?.date ?? format(new Date(), 'yyyy-MM-dd');
+  const carouselEvents = useMemo(() => selectUpcomingEvents(events, historicalMissedEvents, today, days),
+    [events, historicalMissedEvents, today, days]);
   const bg = useColorModeValue('gray.50', 'gray.800');
   const mutedColor = useColorModeValue('gray.600', 'gray.300');
 
@@ -144,8 +113,8 @@ const KeyEventCarousel = ({ events, historicalMissedEvents }) => {
           />
         </HStack>
       </HStack>
-      <ChakraText fontSize="xs" color={mutedColor} mb={2}>Swipe or scroll to browse upcoming activity</ChakraText>
-      <HStack ref={track} role="region" aria-label="Upcoming activity" overflowX="auto" align="stretch" spacing={2.5} py={1}
+      <ChakraText fontSize="xs" color={mutedColor} mb={2}>Recurring payments, deposits and fund allocations</ChakraText>
+      <HStack ref={track} role="region" aria-label="Recurring commitments and fund allocations" overflowX="auto" align="stretch" spacing={2.5} py={1}
         tabIndex={0} sx={{ scrollSnapType: 'x mandatory', overscrollBehaviorX: 'contain' }}
         onKeyDown={event => {
           if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); scroll(event.key === 'ArrowLeft' ? -1 : 1); }
@@ -154,7 +123,7 @@ const KeyEventCarousel = ({ events, historicalMissedEvents }) => {
           <Box key={`${event.id || event.transactionId || event.recurringId || ''}:${event.date}:${index}`}
             flex={{ base: '0 0 85%', sm: '0 0 44%', md: '0 0 30%', lg: '0 0 18%', '2xl': '0 0 15%' }} minW={0}
             sx={{ scrollSnapAlign: 'start' }}>
-            <KeyEventCard event={event} />
+            <KeyEventCard today={today} event={event} />
           </Box>
         ))}
       </HStack>
@@ -165,8 +134,8 @@ const KeyEventCarousel = ({ events, historicalMissedEvents }) => {
   );
 };
 
-const KeyEvents = ({ events, historicalMissedEvents = [] }) => (
-  <KeyEventCarousel events={events} historicalMissedEvents={historicalMissedEvents} />
+const KeyEvents = ({ events, days = [], historicalMissedEvents = [] }) => (
+  <KeyEventCarousel days={days} events={events} historicalMissedEvents={historicalMissedEvents} />
 );
 
 export default KeyEvents;
