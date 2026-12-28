@@ -223,6 +223,7 @@ function App() {
       const selectedProjection = modelEndDate === endDate ? fullProjection : build(endDate);
       setProjection({
         ...selectedProjection,
+        fundDays: fullProjection.dailyBalances,
         ninetyDayLow: getNinetyDayLow(fullProjection.dailyBalances, startDate),
         account: ledger.account,
         forecastDetail: {
@@ -342,7 +343,8 @@ function App() {
               </VStack>
             ) : activePage === 'funds' && selectedAccountId ? (
               isAdminView && authStatus?.isAdmin ? (
-                <OperationalFundsManager key={selectedAccountId} accountKey={selectedAccountId} currentStates={projection?.operationalFunds} onChanged={() => setFundRefresh(value => value + 1)} />
+                <OperationalFundsManager key={selectedAccountId} accountKey={selectedAccountId} currentStates={projection?.account?.key === selectedAccountId ? projection.operationalFunds : undefined}
+                  days={projection?.account?.key === selectedAccountId ? projection.fundDays : undefined} onChanged={() => setFundRefresh(value => value + 1)} />
               ) : (
                 <HouseholdFundSummaries funds={projection?.operationalFunds} />
               )

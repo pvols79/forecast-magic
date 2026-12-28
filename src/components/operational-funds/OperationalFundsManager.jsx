@@ -1,27 +1,51 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, AlertIcon, Badge, Box, Button, Drawer, DrawerBody, DrawerCloseButton,
   DrawerContent, DrawerHeader, DrawerOverlay, FormControl, FormLabel, Heading,
-  HStack, Input, Select, SimpleGrid, Spinner, Table, Tbody, Td, Text, Th, Thead,
-  Tr, useColorModeValue, useDisclosure, VStack,
+  HStack, Input, Select, Grid, Spinner, Text, Tabs, TabList, Tab, TabPanels, TabPanel,
+  useColorModeValue, useDisclosure, VStack,
 } from '@chakra-ui/react';
 import { FaPlus } from 'react-icons/fa';
 import { formatCurrency } from '../../utils';
 import {
   archiveOperationalFund, restoreOperationalFund, addFundAdjustment, createOperationalFund, deleteOperationalFund, excludeFundTransaction,
-  getApiErrorMessage, getCategories, getTags, getFundRegister, getOperationalFunds,
+  getApiErrorMessage, getOperationalFundProjection, getCategories, getTags, getFundRegister, getOperationalFunds,
   includeFundTransaction, updateOperationalFund, removeFundAllocation,
 } from '../../backendApi';
 import OperationalFundForm from './OperationalFundForm';
-import FundCarousel from './FundCarousel';
+import FundTable, { FundSummary, money } from './FundTable';
+import { FundOverview, FundFunding } from './FundInspector';
+import { fundGroups, fundSchedule } from './fundSchedule';
+import { addDays } from '../../../server/domain/periods';
 import AllocationHistory from './AllocationHistory';
 
-const money = cents => formatCurrency((cents || 0) / 100);
-const OperationalFundsManager = ({ accountKey, currentStates, onChanged, compact = false, onOpenFunds, initialSelectedId = null }) => {
+const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged }) => {
+  const [tab, setTab] = useState(0);
+  const inspector = useRef(null);
+  const [extended, setExtended] = useState(null);
+  const [error, setError] = useState('');
+  const base = useMemo(() => fundSchedule(days), [days]);
+  const schedule = extended?.base === base ? extended.schedule : base;
+  useEffect(() => {
+    if (!base) return;
+    const through = addDays(base.today, 366);
+    const needsMore = currentStates?.flatMap(f => [f, ...(f.children || [])]).some(f =>
+      f.allocationMode === 'scheduled' && f.periodType !== 'all-time' && !base.forFund(f.id, true).length
+      && (!f.allocationEndDate || f.allocationEndDate > base.through));
+    if (!needsMore || base.through >= through) return;
+    let stale = false;
+    getOperationalFundProjection(accountKey, base.today, through, false).then(result => {
+      if (stale) return;
+      const extra = result.days.filter(day => day.date > base.through)
+        .map(day => ({ date: day.date, operationalFundAnnotations: day.boundaryAnnotations }));
+      setExtended({ base, schedule: fundSchedule([...days, ...extra]) });
+    }).catch(err => { if (!stale) setError(getApiErrorMessage(err)); });
+    return () => { stale = true; };
+  }, [accountKey, base, currentStates, days]);
   const [funds, setFunds] = useState([]);
   const [categories, setCategories] = useState([]);
   const [tags, setTags] = useState([]);
-  const [selectedId, setSelectedId] = useState(initialSelectedId);
+  const [selectedId, setSelectedId] = useState(null);
   const [editingFund, setEditingFund] = useState(null);
   const [register, setRegister] = useState([]);
   const [showArchived, setShowArchived] = useState(false);
@@ -30,14 +54,11 @@ const OperationalFundsManager = ({ accountKey, currentStates, onChanged, compact
   const [loading, setLoading] = useState(true);
   const [registerLoading, setRegisterLoading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
   const [revision, setRevision] = useState(0);
   const [adjustment, setAdjustment] = useState({ amount: '', note: '', fundId: '', transferToId: '' });
   const form = useDisclosure();
   const adjust = useDisclosure();
   const bg = useColorModeValue('white', 'gray.700');
-  const childBg = useColorModeValue('purple.50', 'gray.800');
-  const childBorder = useColorModeValue('purple.200', 'purple.600');
   const mutedBg = useColorModeValue('gray.50', 'gray.800');
   const load = useCallback(async () => {
     if (!accountKey) return;
@@ -51,21 +72,35 @@ const OperationalFundsManager = ({ accountKey, currentStates, onChanged, compact
   }, [accountKey]);
   useEffect(() => { setError(''); setChildFilter(''); load(); }, [load]);
   const states = useMemo(() => new Map((currentStates || []).flatMap(state => [state, ...(state.children || [])]).map(state => [state.id, state])), [currentStates]);
-  const selected = funds.find(fund => fund.id === selectedId);
+  const groups = useMemo(() => fundGroups(funds, showArchived), [funds, showArchived]);
+  const selected = groups.flatMap(g => [g.root, ...g.children]).find(f => f.id === selectedId) || groups[0]?.root;
+  const activeId = selected?.id;
+  const entries = useMemo(() => showArchived ? [] : schedule?.forFund(activeId), [showArchived, schedule, activeId]);
+  const select = (id, own = false) => {
+    setSelectedId(id);
+    if (activeId !== id) setRegister([]);
+    setScope('period');
+    setChildFilter(own ? String(id) : '');
+    setTab(own ? 1 : 0);
+    if (window.matchMedia('(max-width: 62em)').matches) inspector.current?.scrollIntoView({ block: 'start' });
+  };
   const state = selected?.archivedAt ? { remainingCents: selected.archivedRemainingCents,
-    ownRemainingCents: (selected.archivedRemainingCents || 0) - funds.filter(child => child.archivedWithParentId === selectedId).reduce((sum, child) => sum + (child.archivedRemainingCents || 0), 0),
-    periodStart: selected.createdOn } : states.get(selectedId);
-  const children = funds.filter(fund => fund.parentId === selectedId && Boolean(fund.archivedAt) === showArchived);
+    ownRemainingCents: (selected.archivedRemainingCents || 0) - funds.filter(child => child.archivedWithParentId === activeId).reduce((sum, child) => sum + (child.archivedRemainingCents || 0), 0),
+    periodStart: selected.createdOn } : states.get(activeId);
+  const children = groups.find(g => g.root.id === activeId)?.children || [];
   const members = selected ? [selected, ...children] : [];
+  const adjustable = members.filter(member => member.active && member.fundType !== 'operating'
+    && (!member.parentId || funds.find(parent => parent.id === member.parentId)?.active));
+  const archivedParent = editingFund?.parentId && funds.find(f => f.id === editingFund.parentId && f.archivedAt);
   useEffect(() => {
-    if (!selectedId || compact) return;
+    if (!activeId || tab !== 1) return;
     let stale = false;
     setRegisterLoading(true);
-    getFundRegister(selectedId).then(rows => { if (!stale) setRegister(rows); })
+    getFundRegister(activeId).then(rows => { if (!stale) setRegister(rows); })
       .catch(err => { if (!stale) { setError(getApiErrorMessage(err)); setRegister([]); } })
       .finally(() => { if (!stale) setRegisterLoading(false); });
     return () => { stale = true; };
-  }, [selectedId, revision, currentStates, compact]);
+  }, [activeId, revision, currentStates, tab]);
   const changed = async () => { await load(); setRevision(v => v + 1); onChanged(); };
   const save = async value => {
     setSaving(true); setError('');
@@ -77,7 +112,7 @@ const OperationalFundsManager = ({ accountKey, currentStates, onChanged, compact
     finally { setSaving(false); }
   };
   const edit = fund => { setEditingFund(fund); form.onOpen(); };
-  const addChild = () => edit({ accountKey, name: '', parentId: selectedId, fundType: 'sinking', allocationMode: 'manual', initialBalanceCents: 0, allocationCents: 0, periodType: 'all-time', rolloverMode: 'full', categoryIds: [], householdVisible: selected.householdVisible, active: true });
+  const addChild = () => edit({ accountKey, name: '', parentId: activeId, fundType: 'sinking', allocationMode: 'manual', initialBalanceCents: 0, allocationCents: 0, periodType: 'all-time', rolloverMode: 'full', categoryIds: [], householdVisible: selected.householdVisible, active: true });
   const setArchive = async fund => {
     if (!fund.archivedAt && !window.confirm(`Archive ${fund.name}${fund.parentId ? '' : ' and its sub-funds'}? Its remaining reservation will be released to available-to-spend. History will be kept. Move the remaining money first if you want another fund to hold it.`)) return;
     setSaving(true); setError('');
@@ -121,71 +156,67 @@ const OperationalFundsManager = ({ accountKey, currentStates, onChanged, compact
     finally { setSaving(false); }
   };
   const rows = register.filter(row => (!childFilter || String(row.fundId) === childFilter) && (scope === 'all' || !state?.periodStart || row.date >= state.periodStart));
-  const roots = useMemo(() => funds.filter(fund => Boolean(fund.archivedAt) === showArchived && (!fund.parentId || (showArchived && !funds.find(parent => parent.id === fund.parentId)?.archivedAt))), [funds, showArchived]);
-  useEffect(() => {
-    setSelectedId(current => roots.some(fund => fund.id === current) ? current : null);
-    setChildFilter('');
-  }, [roots]);
-  return (
-    <>
-    <Box bg={bg} borderRadius="md" borderWidth="1px" p={{ base: 4, lg: 5 }} minH={compact ? undefined : '65vh'}>
-      <HStack justify="space-between" mb={4} flexWrap="wrap" gap={2}>
-        <Box><Heading size="md">{compact ? 'Fund Allocations' : 'Funds'}</Heading>
-          {!compact && <Text color="gray.500" fontSize="sm">Plan the funding. Track the spending. Keep the history.</Text>}
-        </Box>
-        <HStack flexWrap="wrap" gap={2}>{!compact && <Button variant="outline" onClick={() => setShowArchived(value => !value)}>{showArchived ? 'View current funds' : 'View archived funds'}</Button>}{compact && <Button onClick={() => onOpenFunds?.()}>Open Funds</Button>}<Button colorScheme="blue" leftIcon={<FaPlus />} onClick={() => edit(null)}>Create Fund</Button></HStack>
+  return (<>
+    <Box bg={bg} borderRadius="md" borderWidth="1px" p={{ base: 3, lg: 5 }}>
+      <HStack justify="space-between" flexWrap="wrap" gap={2} mb={3}>
+        <Heading size="lg">{showArchived ? 'Archived funds' : 'Funds'}</Heading>
+        <HStack flexWrap="wrap">
+          <Button variant="outline" onClick={() => { setSelectedId(null); setScope('period'); setChildFilter(''); setTab(0); setShowArchived(!showArchived); }}>
+            {showArchived ? 'View current funds' : 'View archived funds'}
+          </Button>
+          <Button colorScheme="blue" leftIcon={<FaPlus />} onClick={() => edit(null)}>New fund</Button>
+        </HStack>
       </HStack>
       {error && <Alert status="error" mb={4}><AlertIcon />{error}</Alert>}
-      {loading ? <Spinner /> : roots.length === 0 ? <Text color="gray.500">{showArchived ? 'No archived funds.' : 'Create a fund to start reserving money.'}</Text> : <>
-        <FundCarousel funds={roots} states={states} selectedId={selectedId} allFunds={funds} onSelect={id => {
-          setSelectedId(id); setChildFilter(''); if (compact) onOpenFunds?.(id);
-        }} />
-        {!compact && !selected && <Box mt={5} p={10} borderWidth="1px" borderRadius="md" textAlign="center">
-          <Heading size="sm">Select a fund</Heading><Text color="gray.500" mt={2}>Its sub-funds, activity, and money controls will appear here.</Text>
-        </Box>}
-        {!compact && selected && <VStack align="stretch" spacing={5} mt={5} p={{ base: 3, md: 5 }} borderWidth="1px" borderRadius="md">
-          <HStack justify="space-between" flexWrap="wrap" gap={2}>
-            <Box><Heading size="md">{selected.name}</Heading><Text fontSize="sm" color="gray.500">{state?.periodEnd ? `${state.periodStart} – ${state.periodEnd}` : `Since ${selected.createdOn}`}</Text></Box>
-            <HStack flexWrap="wrap"><Button size="sm" isDisabled={Boolean(selected.archivedAt)} onClick={addChild}>Add sub-fund</Button><Button size="sm" isDisabled={Boolean(selected.archivedAt) || !members.some(member => member.fundType !== 'operating')} onClick={() => { setAdjustment({ amount: '', note: '', fundId: String(members.find(member => member.fundType !== 'operating')?.id || ''), transferToId: '' }); adjust.onOpen(); }}>Adjust / move money</Button><Button size="sm" variant="outline" onClick={() => edit(selected)}>Fund settings</Button></HStack>
-          </HStack>
-          {selected.archivedAt && <Alert status="info"><AlertIcon />Archived {selected.archivedOn}. This balance is a historical snapshot and is no longer reserved. Restoring recalculates the balance using current categories and schedules.</Alert>}
-          <SimpleGrid columns={{ base: 1, md: 3 }} spacing={3}>
-            <Box p={4} bg={mutedBg} borderRadius="md"><Text fontSize="sm" color="gray.500">{selected.archivedAt ? 'Balance at archive' : 'Total reserved'}</Text><Text fontSize="2xl" fontWeight="bold">{money(state?.remainingCents)}</Text></Box>
-            <Box p={4} bg={mutedBg} borderRadius="md"><Text fontSize="sm" color="gray.500">{children.length ? 'Unassigned in parent' : 'Opening balance'}</Text><Text fontSize="2xl" fontWeight="bold">{money(children.length ? state?.ownRemainingCents : selected.fundType === 'sinking' ? selected.initialBalanceCents : selected.allocationCents)}</Text></Box>
-            <Box p={4} bg={mutedBg} borderRadius="md"><Text fontSize="sm" color="gray.500">Parent contribution{selected.allocationMode === 'scheduled' ? ` / ${selected.periodType}` : ''}</Text><Text fontSize="2xl" fontWeight="bold">{money(selected.allocationMode === 'scheduled' ? selected.allocationCents : 0)}</Text></Box>
-          </SimpleGrid>
-          <Box fontSize="sm" color="gray.500">
-            <Text>Categories: {selected.categoryIds.map(id => categories.find(category => Number(category.id) === id)?.name || `#${id}`).join(', ') || 'None'}</Text>
-            <Text>Tags: {(selected.tagIds || []).map(id => tags.find(tag => Number(tag.id) === id)?.name || `#${id}`).join(', ') || 'None'}{selected.categoryIds.length > 0 && selected.tagIds?.length > 0 ? ` · Category ${selected.matchMode === 'all' ? 'AND' : 'OR'} tag` : ''}</Text>
-          </Box>
-          <Box>
-            <Heading size="sm" mb={2}>Sub-funds</Heading>
-            <Text fontSize="sm" color="gray.500" mb={3}>Sub-funds add to the parent reservation. Move existing money from the parent to avoid increasing the total. Each category or tag belongs to one active fund or sub-fund in this account. A transaction matching both counts once.</Text>
-            {!children.length ? <Text color="gray.500">Add people for birthdays, or groups such as gifts, stockings, and holiday groceries.</Text> : <SimpleGrid columns={{ base: 1, xl: 2 }} spacing={3}>{children.map(child => {
-              const childState = child.archivedAt ? { remainingCents: child.archivedRemainingCents } : states.get(child.id);
-              return <Box key={child.id} p={3} bg={childBg} borderWidth="1px" borderLeftWidth="3px" borderColor={childFilter === String(child.id) ? 'blue.400' : childBorder} borderRadius="md" opacity={child.active ? 1 : 0.6} minW={0}>
-                <HStack justify="space-between" align="start" spacing={3} flexWrap="wrap">
-                  <Button variant="link" size="sm" whiteSpace="normal" textAlign="left" height="auto" aria-pressed={childFilter === String(child.id)} onClick={() => setChildFilter(String(child.id))}>{child.name}</Button>
-                  <HStack spacing={3}><Text fontWeight="bold" fontSize="lg" whiteSpace="nowrap">{money(childState?.remainingCents)}</Text><Button size="xs" variant="outline" aria-label={`Settings for ${child.name}`} onClick={() => edit(child)}>Settings</Button></HStack>
-                </HStack>
-                <Text fontSize="xs" mt={1} overflowWrap="anywhere">Categories: {child.categoryIds.map(id => categories.find(category => Number(category.id) === id)?.name || id).join(', ') || 'None'}</Text>
-                <Text fontSize="xs" color="gray.500" overflowWrap="anywhere">Tags: {(child.tagIds || []).map(id => tags.find(tag => Number(tag.id) === id)?.name || id).join(', ') || 'None'}{child.categoryIds.length > 0 && child.tagIds?.length > 0 ? ` · ${child.matchMode === 'all' ? 'Category AND tag' : 'Category OR tag'}` : ''}</Text>
-                {child.allocationMode === 'scheduled' && <Text fontSize="xs" color="gray.500">+{money(child.allocationCents)} / {child.periodType}</Text>}
-                {!child.active && <Badge mt={1} fontSize="10px">{child.archivedAt ? 'Archived' : 'Disabled'}</Badge>}
-              </Box>;
-            })}</SimpleGrid>}
-          </Box>
-          <Box>
-            <HStack justify="space-between" mb={3} flexWrap="wrap" gap={2}><Heading size="sm">Activity register</Heading><HStack flexWrap="wrap" maxW="100%"><Select aria-label="Register period" size="sm" value={scope} onChange={event => setScope(event.target.value)}><option value="period">Current period</option><option value="all">{selected.includePriorSpending ? 'All matching history' : 'Since fund creation'}</option></Select>{children.length > 0 && <Select aria-label="Register sub-fund" size="sm" value={childFilter} onChange={event => setChildFilter(event.target.value)}><option value="">Entire fund</option>{members.map(member => <option key={member.id} value={member.id}>{member.id === selectedId ? 'Unassigned' : member.name}</option>)}</Select>}</HStack></HStack>
+      {!showArchived && <FundSummary days={days} schedule={schedule} />}
+      {loading && !funds.length ? <Spinner /> : !selected ? <Text>{showArchived ? 'No archived funds.' : 'Create a fund to start reserving money.'}</Text> :
+        <Grid templateColumns={{ base: 'minmax(0,1fr)', lg: 'minmax(0,1.8fr) minmax(350px,1fr)' }} alignItems="start" gap={4}>
+          <FundTable key={String(showArchived)} groups={groups} states={states} selectedId={activeId} schedule={schedule} onSelect={select} archived={showArchived} />
+          <VStack ref={inspector} align="stretch" spacing={3} p={4} borderWidth="1px" rounded="lg" minW={0}>
+            <HStack justify="space-between">
+              <Badge>{selected.fundType}</Badge>
+              <Button variant="link" size="sm" onClick={() => edit(selected)}>Settings</Button>
+            </HStack>
+            {selected.parentId && groups.some(g => g.root.id === selected.parentId) &&
+              <Button variant="link" alignSelf="start" size="sm" onClick={() => select(selected.parentId)}>← {funds.find(f => f.id === selected.parentId)?.name}</Button>}
+            <Heading size="md" overflowWrap="anywhere">{selected.name}</Heading>
+            <Text><Text as="strong" fontSize="2xl">{money(state?.remainingCents)}</Text> {showArchived ? 'at archive' : 'reserved'}</Text>
+            {selected.archivedAt && <Alert status="info">Archived {selected.archivedOn}. Restoring recalculates the balance with current categories and schedules.</Alert>}
+            <Tabs key={activeId} index={tab} onChange={setTab} size="sm" isLazy>
+              <TabList><Tab>Overview</Tab><Tab>Activity</Tab><Tab>Funding</Tab></TabList>
+              <TabPanels>
+                <TabPanel px={0}><FundOverview fund={selected} state={state} members={members} states={states} entries={entries} onSelect={select} /></TabPanel>
+                <TabPanel px={0}>
+            <Text fontSize="xs" mb={2}>{state?.periodEnd ? state.periodStart + ' – ' + state.periodEnd : 'Since ' + selected.createdOn}</Text>
+            <HStack justify="space-between" mb={3} flexWrap="wrap" gap={2}><Heading size="sm">Activity register</Heading><HStack flexWrap="wrap" maxW="100%"><Select aria-label="Register period" size="sm" value={scope} onChange={event => setScope(event.target.value)}><option value="period">Current period</option><option value="all">{selected.includePriorSpending ? 'All matching history' : 'Since fund creation'}</option></Select>{children.length > 0 && <Select aria-label="Register sub-fund" size="sm" value={childFilter} onChange={event => setChildFilter(event.target.value)}><option value="">Entire fund</option>{members.map(member => <option key={member.id} value={member.id}>{member.id === activeId ? 'Unassigned' : member.name}</option>)}</Select>}</HStack></HStack>
             <Text fontSize="sm" color="gray.500" mb={3}>{selected.includePriorSpending ? 'Earlier matching category/tag activity is included in this fund’s balance. ' : 'Activity before fund creation is not included. Change this in Fund settings if needed. '}Funding, adjustments, spending, deposits, and refunds. Adjustments only change reserved money; they do not create bank transactions.</Text>
-            {registerLoading ? <Spinner /> : !rows.length ? <Text color="gray.500">No activity in this period.</Text> : <Box overflowX="auto" maxH="60vh"><Table size="sm"><Thead position="sticky" top={0} bg={bg} zIndex={1}><Tr><Th>Date</Th><Th>Fund</Th><Th>Activity</Th><Th>Type</Th><Th isNumeric>Amount</Th><Th /></Tr></Thead><Tbody>{rows.map(row => <Tr key={`${row.fundId}:${row.transactionId}`} opacity={row.excluded || row.removed ? 0.5 : 1}><Td whiteSpace="nowrap">{row.date}</Td><Td>{row.subFundName}</Td><Td>{row.description}</Td><Td><Badge>{row.removed ? 'Removed' : row.excluded ? 'Excluded' : ['actual', 'pending'].includes(row.type) && row.amount > 0 ? (row.type === 'pending' ? 'Pending inflow' : 'Deposit / refund') : row.type}</Badge></Td><Td isNumeric whiteSpace="nowrap" textDecoration={row.removed ? 'line-through' : undefined} color={row.amount > 0 ? 'green.500' : undefined}>{row.amount > 0 ? '+' : ''}{formatCurrency(row.amount)}</Td><Td>{!selected.archivedAt && !funds.find(fund => fund.id === row.fundId)?.archivedAt && row.type === 'allocation' && !row.removed && <Button size="xs" colorScheme="red" variant="outline" isDisabled={saving} onClick={() => removeAllocation(row)}>Remove allocation</Button>}{!selected.archivedAt && !funds.find(fund => fund.id === row.fundId)?.archivedAt && ['actual', 'pending'].includes(row.type) && <Button size="xs" onClick={() => toggleExclusion(row)}>{row.excluded ? 'Re-include' : 'Exclude'}</Button>}</Td></Tr>)}</Tbody></Table></Box>}
-          </Box>
-        </VStack>}
-      </>}
-      <Drawer isOpen={form.isOpen} onClose={form.onClose} size="lg"><DrawerOverlay /><DrawerContent><DrawerCloseButton /><DrawerHeader>{editingFund?.id ? 'Fund settings' : editingFund?.parentId ? 'Add sub-fund' : 'Create fund'}</DrawerHeader><DrawerBody>{error && <Alert status="error" mb={4}><AlertIcon />{error}</Alert>}{!editingFund?.archivedAt && <OperationalFundForm accountKey={accountKey} categories={categories} tags={tags} funds={funds} fund={editingFund} onSave={save} onCancel={form.onClose} saving={saving} />}{editingFund?.id && <Button mt={6} mr={3} colorScheme="blue" isLoading={saving} onClick={() => setArchive(editingFund)}>{editingFund.archivedAt ? 'Restore fund' : 'Archive fund'}</Button>}{editingFund?.id && <Button mt={6} colorScheme="red" variant="outline" onClick={() => remove(editingFund)}>Delete fund</Button>}</DrawerBody></DrawerContent></Drawer>
-      <Drawer isOpen={adjust.isOpen} onClose={adjust.onClose} size="md"><DrawerOverlay /><DrawerContent><DrawerCloseButton /><DrawerHeader>Adjust reserved money</DrawerHeader><DrawerBody>{error && <Alert status="error" mb={4}><AlertIcon />{error}</Alert>}<Box as="form" onSubmit={saveAdjustment}><VStack spacing={4} align="stretch"><Text>Record a deposit or withdrawal from the fund without changing the opening balance. Use a negative amount to remove money.</Text><FormControl isRequired><FormLabel>Fund</FormLabel><Select value={adjustment.fundId} onChange={event => setAdjustment({ ...adjustment, fundId: event.target.value, transferToId: '' })}>{members.filter(member => member.fundType !== 'operating').map(member => <option value={member.id} key={member.id}>{member.name}</option>)}</Select></FormControl><FormControl isRequired><FormLabel>Amount (+ add / − remove)</FormLabel><Input type="number" step="0.01" required value={adjustment.amount} onChange={event => setAdjustment({ ...adjustment, amount: event.target.value })} /></FormControl><FormControl><FormLabel>Move removed money to (optional)</FormLabel><Select value={adjustment.transferToId} onChange={event => setAdjustment({ ...adjustment, transferToId: event.target.value })}><option value="">Adjustment only — no destination</option>{funds.filter(member => member.id !== Number(adjustment.fundId) && member.fundType !== 'operating' && !member.archivedAt && member.active && (!member.parentId || funds.find(parent => parent.id === member.parentId)?.active)).map(member => <option value={member.id} key={member.id}>{member.parentId ? `${funds.find(parent => parent.id === member.parentId)?.name} / ` : ''}{member.name}</option>)}</Select><Text fontSize="sm" color="gray.500" mt={2}>{adjustment.transferToId ? 'Enter a negative amount. The same amount will be added to the destination fund.' : 'Adjustment only changes this fund. Removing money releases it to available-to-spend; adding money reserves it. No bank transaction is created.'}</Text></FormControl><FormControl isRequired><FormLabel>Reason</FormLabel><Input required value={adjustment.note} onChange={event => setAdjustment({ ...adjustment, note: event.target.value })} /></FormControl><Button type="submit" colorScheme="blue" isLoading={saving}>Record entry</Button></VStack></Box></DrawerBody></DrawerContent></Drawer>
+            {registerLoading ? <Spinner /> : !rows.length ? <Text color="gray.500">No activity in this period.</Text> : <Box maxH="45vh" overflow="auto">
+              {rows.map(row => <Box key={row.fundId + ':' + row.transactionId} borderBottomWidth="1px" py={3}>
+                <Text fontSize="xs">{row.date} · {row.subFundName}</Text>
+                <HStack justify="space-between" fontSize="sm">
+                  <Text overflowWrap="anywhere">{row.description}</Text>
+                  <Text fontWeight="bold" textDecoration={row.removed || row.excluded ? 'line-through' : undefined}>{formatCurrency(row.amount)}</Text>
+                </HStack>
+                <HStack justify="space-between" mt={1}>
+                  <Badge>{row.removed ? 'Removed' : row.excluded ? 'Excluded' : row.type}</Badge>
+                  {!selected.archivedAt && !funds.find(fund => fund.id === row.fundId)?.archivedAt && row.type === 'allocation' && !row.removed && <Button size="xs" colorScheme="red" variant="outline" isDisabled={saving} onClick={() => removeAllocation(row)}>Remove allocation</Button>}{!selected.archivedAt && !funds.find(fund => fund.id === row.fundId)?.archivedAt && ['actual', 'pending'].includes(row.type) && <Button size="xs" onClick={() => toggleExclusion(row)}>{row.excluded ? 'Re-include' : 'Exclude'}</Button>}
+                </HStack>
+              </Box>)}
+            </Box>}
+                </TabPanel>
+                <TabPanel px={0} maxH="50vh" overflow="auto"><FundFunding fund={selected} state={state} entries={entries} categories={categories} tags={tags} schedule={schedule} /></TabPanel>
+              </TabPanels>
+            </Tabs>
+            {!showArchived && <HStack flexWrap="wrap" bg={mutedBg} p={2}>
+              <Button colorScheme="blue" size="sm" isDisabled={!adjustable.length} onClick={() => { setAdjustment({ amount: '', note: '', fundId: String(adjustable[0]?.id || ''), transferToId: '' }); adjust.onOpen(); }}>Adjust / move money</Button>
+              {!selected.parentId && <Button size="sm" onClick={addChild}>Add subfund</Button>}
+            </HStack>}
+          </VStack>
+        </Grid>}
     </Box>
-    {!compact && <AllocationHistory accountKey={accountKey} currentStates={currentStates} revision={revision} onRemove={removeAllocation} saving={saving} />}
+    <Drawer isOpen={form.isOpen} onClose={form.onClose} size="lg"><DrawerOverlay /><DrawerContent><DrawerCloseButton /><DrawerHeader>{editingFund?.id ? 'Fund settings' : editingFund?.parentId ? 'Add sub-fund' : 'Create fund'}</DrawerHeader><DrawerBody>{error && <Alert status="error" mb={4}><AlertIcon />{error}</Alert>}{!editingFund?.archivedAt && <OperationalFundForm accountKey={accountKey} categories={categories} tags={tags} funds={funds} fund={editingFund} onSave={save} onCancel={form.onClose} saving={saving} />}{archivedParent && <Text>Restore {archivedParent.name} first.</Text>}{editingFund?.id && <Button mt={6} mr={3} colorScheme="blue" isLoading={saving} isDisabled={Boolean(archivedParent)} onClick={() => setArchive(editingFund)}>{editingFund.archivedAt ? 'Restore fund' : 'Archive fund'}</Button>}{editingFund?.id && <Button mt={6} colorScheme="red" variant="outline" onClick={() => remove(editingFund)}>Delete fund</Button>}</DrawerBody></DrawerContent></Drawer>
+      <Drawer isOpen={adjust.isOpen} onClose={adjust.onClose} size="md"><DrawerOverlay /><DrawerContent><DrawerCloseButton /><DrawerHeader>Adjust reserved money</DrawerHeader><DrawerBody>{error && <Alert status="error" mb={4}><AlertIcon />{error}</Alert>}<Box as="form" onSubmit={saveAdjustment}><VStack spacing={4} align="stretch"><Text>Record a deposit or withdrawal from the fund without changing the opening balance. Use a negative amount to remove money.</Text><FormControl isRequired><FormLabel>Fund</FormLabel><Select value={adjustment.fundId} onChange={event => setAdjustment({ ...adjustment, fundId: event.target.value, transferToId: '' })}>{adjustable.map(member => <option value={member.id} key={member.id}>{member.name}</option>)}</Select></FormControl><FormControl isRequired><FormLabel>Amount (+ add / − remove)</FormLabel><Input type="number" step="0.01" required value={adjustment.amount} onChange={event => setAdjustment({ ...adjustment, amount: event.target.value })} /></FormControl><FormControl><FormLabel>Move removed money to (optional)</FormLabel><Select value={adjustment.transferToId} onChange={event => setAdjustment({ ...adjustment, transferToId: event.target.value })}><option value="">Adjustment only — no destination</option>{funds.filter(member => member.id !== Number(adjustment.fundId) && member.fundType !== 'operating' && !member.archivedAt && member.active && (!member.parentId || funds.find(parent => parent.id === member.parentId)?.active)).map(member => <option value={member.id} key={member.id}>{member.parentId ? `${funds.find(parent => parent.id === member.parentId)?.name} / ` : ''}{member.name}</option>)}</Select><Text fontSize="sm" color="gray.500" mt={2}>{adjustment.transferToId ? 'Enter a negative amount. The same amount will be added to the destination fund.' : 'Adjustment only changes this fund. Removing money releases it to available-to-spend; adding money reserves it. No bank transaction is created.'}</Text></FormControl><FormControl isRequired><FormLabel>Reason</FormLabel><Input required value={adjustment.note} onChange={event => setAdjustment({ ...adjustment, note: event.target.value })} /></FormControl><Button type="submit" colorScheme="blue" isLoading={saving}>Record entry</Button></VStack></Box></DrawerBody></DrawerContent></Drawer>
+    <AllocationHistory accountKey={accountKey} currentStates={currentStates} revision={revision} onRemove={removeAllocation} saving={saving} />
     </>
   );
 };
