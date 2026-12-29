@@ -41,7 +41,7 @@ export const requireAdmin = (request, response, next) => {
   return response.status(401).json({ error: 'Admin access is required.' });
 };
 
-const tokensMatch = (provided, expected) => {
+export const tokensMatch = (provided, expected) => {
   const providedDigest = crypto.createHash('sha256').update(String(provided || '')).digest();
   const expectedDigest = crypto.createHash('sha256').update(String(expected || '')).digest();
   return crypto.timingSafeEqual(providedDigest, expectedDigest);

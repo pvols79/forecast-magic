@@ -1,0 +1,174 @@
+import { once } from 'node:events';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
+import { createProvider } from './provider.js';
+import { createApp } from '../app.js';
+import { config } from '../config.js';
+import { configureDatabase, closeDatabase, getDatabase } from '../db/database.js';
+import { runMigrations } from '../db/migrate.js';
+
+const issuer = 'https://fm.example';
+const callback = 'https://chat.example/callback';
+const password = 'temporary-test-password';
+let server, local, client, location, tokens, info, verifier;
+const fetchFn = (url, options) => {
+  const target = new URL(url, issuer);
+  expect(target.origin).toBe(issuer);
+  return fetch(local + target.pathname + target.search, { redirect: 'manual', ...options });
+};
+const post = (url, data, headers = {}) => fetchFn(url, {
+  method: 'POST', body: new URLSearchParams(data), headers: { Origin: issuer, ...headers },
+});
+const api = (path, token) => fetchFn(path, { headers: { Authorization: 'Bearer ' + token } });
+const connect = authorizationCode => auth(client, { serverUrl: issuer + '/mcp', fetchFn, authorizationCode });
+const original = { ...config };
+
+beforeEach(async () => {
+  vi.stubEnv('OAUTH_ISSUER', issuer);
+  vi.stubEnv('OAUTH_REDIRECT_URIS', callback);
+  Object.assign(config, { adminPassword: password, sessionSecret: 'a'.repeat(40), auditReadToken: 'legacy' });
+  configureDatabase(':memory:');
+  runMigrations();
+  server = createApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  local = 'http://127.0.0.1:' + server.address().port;
+  tokens = info = undefined;
+  client = {
+    redirectUrl: callback, state: () => 'test-state',
+    clientMetadata: { redirect_uris: [callback], token_endpoint_auth_method: 'none',
+      grant_types: ['authorization_code', 'refresh_token'], response_types: ['code'] },
+    clientInformation: () => info, saveClientInformation: v => { info = v; },
+    tokens: () => tokens, saveTokens: v => { tokens = v; },
+    codeVerifier: () => verifier, saveCodeVerifier: v => { verifier = v; },
+    redirectToAuthorization: v => { location = v; },
+  };
+});
+afterEach(() => {
+  server.close();
+  closeDatabase();
+  Object.assign(config, original);
+  vi.unstubAllEnvs();
+});
+
+async function prompt() {
+  expect(await connect()).toBe('REDIRECT');
+  const res = await fetchFn(location);
+  expect(res.status).toBe(200);
+  const nonce = (await res.text()).match(/name="nonce" value="([^"]+)"/)[1];
+  return { nonce, decision: 'allow', password };
+}
+async function authorize() {
+  const res = await post('/oauth/authorize', await prompt());
+  expect(res.status).toBe(303);
+  const target = new URL(res.headers.get('location'));
+  expect(target.searchParams.get('state')).toBe('test-state');
+  return target.searchParams.get('code');
+}
+
+it('supports MCP SDK discovery, registration, PKCE, tools and refresh replay revocation', async () => {
+  const challenge = await fetchFn('/mcp');
+  expect(challenge.headers.get('www-authenticate')).toContain(issuer + '/.well-known/oauth-protected-resource/mcp');
+  expect(await connect(await authorize())).toBe('AUTHORIZED');
+  const old = tokens;
+  const result = await fetchFn('/mcp', { method: 'POST', headers: {
+    Authorization: 'Bearer ' + tokens.access_token, Accept: 'application/json, text/event-stream',
+    'Content-Type': 'application/json',
+  }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
+  expect(await result.text()).toContain('get_latest_financial_health');
+  expect((await api('/mcp/write', tokens.access_token)).status).toBeOneOf([401, 503]);
+  expect((await api('/mcp', 'legacy')).status).toBe(405);
+  expect(await connect()).toBe('AUTHORIZED');
+  expect(tokens.refresh_token).not.toBe(old.refresh_token);
+  expect((await api('/mcp', old.access_token)).status).toBe(401);
+  expect((await api('/mcp', tokens.access_token)).status).toBe(405);
+  const replay = await post('/oauth/token', { grant_type: 'refresh_token', client_id: info.client_id,
+    refresh_token: old.refresh_token });
+  expect(replay.status).toBe(400);
+  expect((await api('/mcp', tokens.access_token)).status).toBe(401);
+});
+
+it('requires allowed redirects, S256, read scope, resource, origin and admin approval', async () => {
+  const data = await prompt();
+  for (const [key, value] of Object.entries({ redirect_uri: callback + '/evil', code_challenge_method: 'plain',
+    scope: 'forecast:write', resource: issuer + '/mcp/write' })) {
+    const url = new URL(location);
+    url.searchParams.set(key, value);
+    expect((await fetchFn(url)).status).toBe(400);
+  }
+  expect((await post('/oauth/authorize', data, { Origin: 'https://other.example' })).status).toBe(403);
+  expect((await post('/oauth/authorize', { ...data, password: 'wrong' })).status).toBe(403);
+  expect((await post('/oauth/authorize', data)).status).toBe(400);
+  const denied = await post('/oauth/authorize', { ...await prompt(), decision: 'deny' });
+  expect(denied.headers.get('location')).toContain('error=access_denied');
+});
+
+it('rejects incorrect proof, redirect, resource and replayed codes', async () => {
+  const code = await authorize();
+  const request = { code, grant_type: 'authorization_code', client_id: info.client_id,
+    code_verifier: verifier, redirect_uri: callback };
+  for (const change of [{ code_verifier: 'x'.repeat(43) }, { redirect_uri: callback + 'x' },
+    { resource: issuer + '/mcp/write' }]) {
+    expect((await post('/oauth/token', { ...request, ...change })).status).toBe(400);
+  }
+  await connect(code);
+  expect((await post('/oauth/token', request)).status).toBe(400);
+  expect((await api('/mcp', tokens.access_token)).status).toBe(401);
+});
+
+it('restricts connection history and supports admin revocation', async () => {
+  await connect(await authorize());
+  const path = '/oauth/connections';
+  expect((await fetchFn(path)).status).toBe(401);
+  const login = await fetchFn('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }) });
+  const Cookie = login.headers.get('set-cookie').split(';')[0];
+  expect(await (await fetchFn(path, { headers: { Cookie } })).text()).toContain(callback);
+  expect((await post(path, { id: 'all' }, { Cookie, Origin: 'https://other.example' })).status).toBe(403);
+  expect((await post(path, { id: 'all' }, { Cookie })).status).toBe(303);
+  expect((await api('/mcp', tokens.access_token)).status).toBe(401);
+});
+
+it('expires access and honors client revocation', async () => {
+  await connect(await authorize());
+  getDatabase().exec('UPDATE oauth_grants SET access_until=0');
+  expect((await api('/mcp', tokens.access_token)).status).toBe(401);
+  await connect();
+  expect((await post('/oauth/revoke', { client_id: info.client_id, token: tokens.refresh_token })).status).toBe(200);
+  expect((await api('/mcp', tokens.access_token)).status).toBe(401);
+});
+
+it('rejects untrusted registrations and insecure configuration', async () => {
+  const res = await fetchFn('/oauth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...client.clientMetadata, redirect_uris: [callback + '/other'] }) });
+  expect(res.status).toBe(400);
+  config.adminPassword = '';
+  expect(() => createApp()).toThrow('OAuth requires');
+});
+
+it('keeps grants independent and enforces code, idle and absolute lifetimes', () => {
+  let time = Date.now();
+  const day = 86400000;
+  const provider = createProvider(issuer, [callback], () => time);
+  const client = provider.clientsStore.registerClient({ client_id: 'one', redirect_uris: [callback],
+    token_endpoint_auth_method: 'none' });
+  const issue = () => provider.approve({ client_id: 'one', redirect_uri: callback, code_challenge: 'proof' });
+  const exchange = code => provider.exchangeAuthorizationCode(client, code, undefined, callback);
+  const refresh = pair => provider.exchangeRefreshToken(client, pair.refresh_token);
+  const expired = issue();
+  time += 60000;
+  expect(() => exchange(expired)).toThrow();
+  const first = exchange(issue());
+  const second = exchange(issue());
+  const idle = exchange(issue());
+  provider.revokeToken(client, { token: first.access_token });
+  expect(provider.accept(first.access_token)).toBe(false);
+  expect(provider.accept(second.access_token)).toBe(true);
+  let live = second;
+  for (let i = 0; i < 4; i++) {
+    time += 20 * day;
+    live = refresh(live);
+  }
+  expect(() => refresh(idle)).toThrow();
+  time += 10 * day;
+  expect(() => refresh(live)).toThrow();
+});

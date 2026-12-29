@@ -22,6 +22,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - Read-only financial health audits across Lunch Money, Capital One exports, n8n alerts, and Forecast Magic reservations
 - Independent balance validation saved by a reconciliation chat; forecasts continue from live LM data
 - REST and MCP interfaces for conversational troubleshooting and automation
+- [Optional native OAuth for read-only MCP clients](docs/oauth.md)
 - On-demand Admin or Household Daily Financial Highlight PDFs with share, download, and print actions
 - Persistent SQLite configuration for use across browsers and machines
 - Light and dark modes
@@ -201,7 +202,7 @@ The Daily Highlight also includes a read-only count and summary of High- and Med
 
 The audit is advisory and non-destructive. It does not connect directly to Plaid, change Lunch Money, hide unresolved transactions from the forecast, or automatically resolve findings. Missing bank transactions are asserted only when current Capital One evidence covers the date being checked.
 
-The same read-only capabilities are available to compatible conversational clients through the Streamable HTTP MCP endpoint at `/mcp`. Use the dedicated `AUDIT_READ_TOKEN`; evidence uploads use a separate `AUDIT_INGEST_TOKEN` that should never be given to ChatGPT. See [Financial Health Audit](docs/financial_audit.md) for setup, REST examples, n8n integration, MCP tools, security boundaries, and ChatGPT connectivity constraints.
+The same read-only capabilities are available to compatible conversational clients through the Streamable HTTP MCP endpoint at `/mcp`. Use [native OAuth](docs/oauth.md) or the dedicated `AUDIT_READ_TOKEN`. Evidence uploads use a separate `AUDIT_INGEST_TOKEN` that should never be given to ChatGPT. See [Financial Health Audit](docs/financial_audit.md) for setup, REST examples, n8n integration, MCP tools, security boundaries, and ChatGPT connectivity constraints.
 
 The Share Report menu requests a fresh PDF for the selected account and active Admin or Household view. It can open the native file-share sheet, download the PDF, or open the browser print dialog. The PDF is streamed from memory and uses the same report model as the JSON API.
 

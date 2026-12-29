@@ -204,7 +204,7 @@ AUDIT_PENDING_CRITICAL_BUSINESS_DAYS=5
 AUDIT_STATEMENT_FRESH_HOURS=36
 ```
 
-The read and ingest REST routes also accept an active Admin browser session. MCP `/mcp` requires the read key; `/mcp/write` requires the write key. Browser sessions do not authorize either MCP endpoint. Missing token configuration fails closed with HTTP `503`; a missing or incorrect credential returns HTTP `401`.
+The read and ingest REST routes also accept an active Admin browser session. MCP `/mcp` accepts the read key or an [optional read-only OAuth grant](oauth.md); `/mcp/write` requires the write key. Browser sessions do not authorize either MCP endpoint. Missing token configuration fails closed with HTTP `503`; a missing or incorrect credential returns HTTP `401`.
 
 ## REST API
 

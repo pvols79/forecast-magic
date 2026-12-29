@@ -264,3 +264,8 @@ This boundary keeps the same application package usable on a laptop, a simple Do
 - [NGINX proxy module](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)
 - [Certbot webroot and renewal documentation](https://eff-certbot.readthedocs.io/en/stable/using.html)
 - [Let's Encrypt challenge types](https://letsencrypt.org/docs/challenge-types/)
+
+### Optional OAuth
+
+Follow the [read-only MCP OAuth deployment and rollback guide](oauth.md) before setting
+`OAUTH_ISSUER`. Leave it empty for the existing bearer-key configuration.

@@ -1,3 +1,4 @@
+import { installOAuth } from './oauth/routes.js';
 import path from 'node:path';
 import express from 'express';
 import { attachAdminStatus, requireMcpAuditWrite } from './auth.js';
@@ -21,6 +22,7 @@ export const createApp = () => {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
   app.use(attachAdminStatus);
+  const readGuard = installOAuth(app);
 
   app.get('/api/health', (request, response) => response.json({ status: 'ok' }));
   app.use('/api/admin-workflow', createAdminWorkflowRouter());
@@ -35,7 +37,7 @@ export const createApp = () => {
   app.use('/api/lunch-money', createLunchMoneyRouter());
   app.use('/api/funds', createOperationalFundRouter());
   app.use('/mcp/write', createMcpRouter(createFinancialAuditWriteMcpServer, requireMcpAuditWrite));
-  app.use('/mcp', createMcpRouter());
+  app.use('/mcp', createMcpRouter(undefined, readGuard));
 
   app.use('/api', (request, response) => response.status(404).json({ error: 'API endpoint not found.' }));
   app.use(express.static(config.distPath));
