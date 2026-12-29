@@ -13,7 +13,7 @@ export function installOAuth(app) {
   if (!issuer) return;
   const redirects = (process.env.OAUTH_REDIRECT_URIS || '').split(',').map(s => s.trim());
   if (!config.adminPassword.trim() || config.adminPassword === 'change-this-password' ||
-      config.sessionSecret.length < 32 || config.sessionSecret === 'replace-with-a-long-random-value' ||
+      !process.env.SESSION_SECRET || config.sessionSecret.trim().length < 32 || config.sessionSecret === 'replace-with-a-long-random-value' ||
       new URL(issuer).origin !== issuer || !issuer.startsWith('https://') ||
       redirects.some(uri => !uri.startsWith('https://') || new URL(uri).username ||
         new URL(uri).password || new URL(uri).href !== uri || /[?#]/.test(uri))) {
@@ -38,14 +38,16 @@ export function installOAuth(app) {
     }));
 
   app.use('/oauth', (req, res, next) => {
-    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
+    // no-referrer makes Chromium send Origin: null on same-site form submissions.
+    res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" });
     next();
   });
   app.use('/oauth/register', clientRegistrationHandler({ clientsStore: provider.clientsStore }));
   const form = express.urlencoded({ extended: false, limit: '8kb' });
   const endpoint = (req, res, next) => {
-    if (req.method === 'POST' && (!req.is('application/x-www-form-urlencoded') || !req.body ||
+    if (req.method === 'POST' && (req.headers.authorization !== undefined || req.body?.client_secret !== undefined ||
+        !req.is('application/x-www-form-urlencoded') || !req.body ||
         (req.body.resource !== undefined && req.body.resource !== resource) ||
         (req.body.grant_type === 'authorization_code' && !/^[\w.~_-]{43,128}$/.test(req.body.code_verifier)))) {
       return res.status(400).json({ error: 'invalid_request' });
@@ -61,7 +63,8 @@ export function installOAuth(app) {
   app.use('/api/auth/login', limit(10));
   app.get('/oauth/authorize', limit(30), (req, res) => {
     const q = req.query;
-    if (Object.values(q).some(v => typeof v !== 'string') ||
+    if (q.request !== undefined || q.request_uri !== undefined || q.response_mode && q.response_mode !== 'query' ||
+        Object.values(q).some(v => typeof v !== 'string') ||
         !provider.clientsStore.getClient(q.client_id || '')?.redirect_uris.includes(q.redirect_uri) ||
         q.response_type !== 'code' || q.code_challenge_method !== 'S256' ||
         !/^[\w-]{43}$/.test(q.code_challenge) || q.resource !== resource ||

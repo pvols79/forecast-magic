@@ -101,3 +101,32 @@ Review against the [MCP authorization specification](https://modelcontextprotoco
 [OpenAI Apps SDK authentication guide](https://developers.openai.com/apps-sdk/build/auth/),
 [RFC 9700](https://www.rfc-editor.org/rfc/rfc9700) and
 [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728) when qualifying a live client.
+
+## ChatGPT staging checklist
+
+Treat the client callback and Forecast Magic resource as separate URLs. The resource
+is the issuer plus `/mcp`. The callback is hosted by the client. Check the current
+[OpenAI authentication guide](https://developers.openai.com/apps-sdk/build/auth/)
+and the client setup screen before setting the allowlist. A historical callback
+candidate is `https://chatgpt.com/connector_platform_oauth_redirect`. It has not been
+verified against the current live client. Do not add a review-only callback unless
+you are actually submitting an app for review.
+
+On an isolated staging server with synthetic data, check the following in order.
+
+1. Confirm the trusted callback independently. Configure only that exact value.
+   Never automatically trust a URL submitted to public registration.
+2. Check that the client discovers the issuer and posts to `/oauth/register`.
+   Expect HTTP 201 for a public client with `token_endpoint_auth_method=none`.
+   A 400 here warrants checking the callback list, requested scope, grant types
+   and authentication method. A client requiring a secret needs a different flow.
+3. Expect GET `/oauth/authorize` to return 200. Check the resource, S256 challenge,
+   response type and scope if it returns 400. The consent POST must send the
+   exact issuer as Origin and return 303. A proxy overriding Referrer-Policy
+   with no-referrer can cause browsers to send a null Origin and trigger 403.
+   Keep the Origin check enabled.
+4. Expect POST `/oauth/token` to return 200, then verify a real tools/list call.
+   Inspect method, path and status only. Never capture the raw requests in logs.
+
+The local SDK and Chromium smoke tests cover the server side. Live client
+registration and the exact callback still require confirmation before rollout.

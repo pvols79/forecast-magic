@@ -24,6 +24,7 @@ const connect = authorizationCode => auth(client, { serverUrl: issuer + '/mcp', 
 const original = { ...config };
 
 beforeEach(async () => {
+  vi.stubEnv('SESSION_SECRET', 'a'.repeat(40));
   vi.stubEnv('OAUTH_ISSUER', issuer);
   vi.stubEnv('OAUTH_REDIRECT_URIS', callback);
   Object.assign(config, { adminPassword: password, sessionSecret: 'a'.repeat(40), auditReadToken: 'legacy' });
@@ -54,6 +55,7 @@ async function prompt() {
   expect(await connect()).toBe('REDIRECT');
   const res = await fetchFn(location);
   expect(res.status).toBe(200);
+  expect(res.headers.get('referrer-policy')).toBe('same-origin');
   const nonce = (await res.text()).match(/name="nonce" value="([^"]+)"/)[1];
   return { nonce, decision: 'allow', password };
 }
@@ -141,6 +143,9 @@ it('rejects untrusted registrations and insecure configuration', async () => {
   const res = await fetchFn('/oauth/register', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...client.clientMetadata, redirect_uris: [callback + '/other'] }) });
   expect(res.status).toBe(400);
+  vi.stubEnv('SESSION_SECRET', '');
+  expect(() => createApp()).toThrow('OAuth requires');
+  vi.stubEnv('SESSION_SECRET', config.sessionSecret);
   config.adminPassword = '';
   expect(() => createApp()).toThrow('OAuth requires');
 });
@@ -171,4 +176,28 @@ it('keeps grants independent and enforces code, idle and absolute lifetimes', ()
   expect(() => refresh(idle)).toThrow();
   time += 10 * day;
   expect(() => refresh(live)).toThrow();
+});
+
+it('binds code and refresh exchanges to one public client and forbids scope escalation', async () => {
+  const code = await authorize();
+  const other = await (await fetchFn('/oauth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(client.clientMetadata) })).json();
+  const exchange = { grant_type: 'authorization_code', code, redirect_uri: callback, code_verifier: verifier };
+  expect((await post('/oauth/token', { ...exchange, client_id: other.client_id })).status).toBe(400);
+  expect((await post('/oauth/token', { ...exchange, client_id: info.client_id, client_secret: 'unused' })).status).toBe(400);
+  await connect(code);
+  const refresh = { grant_type: 'refresh_token', client_id: info.client_id, refresh_token: tokens.refresh_token };
+  for (const change of [{ client_id: other.client_id }, { scope: 'forecast:write' }, { resource: issuer + '/mcp/write' }]) {
+    expect((await post('/oauth/token', { ...refresh, ...change })).status).toBe(400);
+  }
+  expect((await api('/mcp', tokens.access_token)).status).toBe(405);
+});
+
+it('rejects absent Origin and keeps the management form usable with same-origin browser posts', async () => {
+  const data = await prompt();
+  const missing = await fetchFn('/oauth/authorize', { method: 'POST', body: new URLSearchParams(data) });
+  expect(missing.status).toBe(403);
+  expect((await post('/oauth/authorize', data, { Origin: 'null' })).status).toBe(403);
+  expect((await post('/oauth/authorize', data)).status).toBe(303);
+  expect((await fetchFn('/oauth/connections')).headers.get('referrer-policy')).toBe('same-origin');
 });
