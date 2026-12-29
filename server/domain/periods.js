@@ -75,7 +75,7 @@ const weeklyPeriod = (date, weeklyStartDay) => {
   return { start, end: addDays(next, -1), nextStart: next };
 };
 
-export const getPeriodForDate = (fund, date) => {
+const fixedPeriod = (fund, date) => {
   switch (fund.periodType) {
     case 'weekly':
       return weeklyPeriod(date, fund.weeklyStartDay ?? 1);
@@ -90,6 +90,27 @@ export const getPeriodForDate = (fund, date) => {
     default:
       throw new Error(`Unsupported period type: ${fund.periodType}`);
   }
+};
+
+// An edit changes the due day within a calendar cycle. Keep the original
+// boundaries of funded cycles, including when replaying historical spending.
+export const allocationCycle = (fund, date) =>
+  fixedPeriod({ ...fund, anchorDay: 1, weeklyStartDay: 0 }, date);
+
+export const getPeriodForDate = (fund, date) => {
+  if (!fund.scheduleDays?.length || fund.periodType === 'all-time') return fixedPeriod(fund, date);
+  const due = cycle => {
+    const prior = fund.scheduleDays.find(row => cycle.start < row.untilCycle);
+    const schedule = prior
+      ? { ...fund, anchorDay: prior.allocationDay, weeklyStartDay: prior.allocationDay }
+      : fund;
+    return fixedPeriod(schedule, cycle.end).start;
+  };
+  const cycle = allocationCycle(fund, date);
+  const boundary = due(cycle);
+  const start = date < boundary ? due(allocationCycle(fund, addDays(cycle.start, -1))) : boundary;
+  const nextStart = date < boundary ? boundary : due(allocationCycle(fund, cycle.nextStart));
+  return { start, nextStart, end: addDays(nextStart, -1) };
 };
 
 export const getDateInTimezone = (date, timezone) => {

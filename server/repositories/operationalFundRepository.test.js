@@ -490,3 +490,61 @@ it('persists inclusive end dates and defaults new operating funds to full carry'
   expect(() => repository.update(created.id, { allocationEndDate: '2027-02-30' })).toThrow(/end date/);
   expect(repository.update(created.id, { allocationEndDate: null }).allocationEndDate).toBeNull();
 });
+
+describe('editing scheduled allocation days', () => {
+  const service = () => new OperationalFundService(repository, { getTransactions: async () => [] });
+  const monthly = (anchorDay, overrides = {}) => repository.create(fund({
+    fundType: 'sinking', periodType: 'monthly', anchorDay, allocationCents: 10000,
+    createdOn: '2026-11-21', ...overrides,
+  }));
+  const project = date => service().getProjection('plaid:1', date, '2027-02-28');
+  beforeEach(() => vi.useFakeTimers().setSystemTime(new Date('2026-12-15T12:00:00Z')));
+
+  it('keeps December funding and shifts the next contribution across repeated edits and replay', async () => {
+    const item = monthly(1, { allocationCents: 100000 });
+    await project(item.createdOn);
+    expect((await project('2026-12-15')).currentReservedCents).toBe(100000);
+    repository.update(item.id, { anchorDay: 20 });
+    repository.update(item.id, { anchorDay: 10 });
+    repository.clearCurrentState(item.id);
+    const result = await project('2026-12-15');
+    expect(result.currentReservedCents).toBe(100000);
+    expect(result.currentFunds[0].nextPeriodStart).toBe('2027-01-10');
+    expect((await project('2027-01-10')).currentReservedCents).toBe(200000);
+    expect(service().getAllocationHistory('plaid:1', '2027-01-10').map(x => x.date))
+      .toEqual(['2027-01-10', '2026-12-01']);
+  });
+
+  it('schedules twelve Vacation contributions on the 10th through the raised goal', async () => {
+    const item = monthly(1, { initialBalanceCents: 250000, allocationCents: 50000, targetCents: 500000 });
+    await project(item.createdOn);
+    await project('2026-12-15');
+    repository.update(item.id, { anchorDay: 10, targetCents: 900000 });
+    const result = await service().getProjection('plaid:1', '2026-12-15', '2028-01-10');
+    expect(result.currentReservedCents).toBe(300000);
+    const increases = result.days.filter((day, i, days) => i && day.totalReservedCents > days[i - 1].totalReservedCents);
+    expect(increases.map(day => day.date)).toEqual(Array.from({ length: 12 }, (_, i) =>
+      `2027-${String(i + 1).padStart(2, '0')}-10`));
+    expect(result.days.at(-1).totalReservedCents).toBe(900000);
+  });
+
+  it('caps a catch-up and respects the end date after the edit', async () => {
+    const item = monthly(20, { targetCents: 7500, allocationEndDate: '2026-12-12' });
+    await project(item.createdOn);
+    repository.update(item.id, { anchorDay: 10 });
+    expect((await project('2026-12-15')).currentReservedCents).toBe(7500);
+    repository.update(item.id, { targetCents: 30000 });
+    expect((await project('2027-01-10')).currentReservedCents).toBe(7500);
+  });
+
+  it.each([10, 15, 18])('activates an unpaid contribution exactly once on day %i', async day => {
+    const item = monthly(20);
+    await project(item.createdOn);
+    await project('2026-12-15');
+    repository.update(item.id, { anchorDay: day });
+    expect((await project('2026-12-15')).currentReservedCents).toBe(day > 15 ? 0 : 10000);
+    expect((await project('2026-12-21')).currentReservedCents).toBe(10000);
+    expect(service().getAllocationHistory('plaid:1', '2026-12-21').map(x => x.date))
+      .toEqual([`2026-12-${day}`]);
+  });
+});

@@ -1,5 +1,5 @@
 import { getDatabase, withTransaction } from '../db/database.js';
-import { getDateInTimezone } from '../domain/periods.js';
+import { allocationCycle, getDateInTimezone, getPeriodForDate } from '../domain/periods.js';
 import { isOpeningFundAllocation } from '../domain/operationalFunds.js';
 
 const toBoolean = value => Boolean(value);
@@ -28,6 +28,10 @@ const hydrateFund = (db, row) => {
     fundType: row.fund_type,
     allocationMode: row.allocation_mode,
     scheduleStartedOn: row.schedule_started_on,
+    scheduleDays: db.prepare(`
+      SELECT until_cycle AS untilCycle, allocation_day AS allocationDay
+      FROM operational_fund_schedule_days WHERE fund_id = ? ORDER BY until_cycle
+    `).all(row.id),
     removedAllocationPeriods: db.prepare('SELECT period_start FROM operational_fund_allocation_removals WHERE fund_id = ?').all(row.id).map(entry => entry.period_start),
     allocationCents: Number(row.allocation_cents),
     initialBalanceCents: Number(row.initial_balance_cents),
@@ -281,16 +285,34 @@ export class OperationalFundRepository {
       replaceCategories(db, Number(id), fund.categoryIds);
       replaceTags(db, Number(id), fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);
+      const dayChanged = existing.weeklyStartDay !== fund.weeklyStartDay || existing.anchorDay !== fund.anchorDay;
+      const cadenceChanged = existing.periodType !== fund.periodType || existing.anchorMonth !== fund.anchorMonth;
+      if (cadenceChanged) {
+        db.prepare('DELETE FROM operational_fund_schedule_days WHERE fund_id = ?').run(id);
+      } else if (dayChanged && existing.allocationMode === 'scheduled' && fund.allocationMode === 'scheduled') {
+        const timezone = db.prepare("SELECT value FROM application_settings WHERE key = 'timezone'").get()?.value || 'UTC';
+        const today = getDateInTimezone(new Date(), timezone);
+        const cycle = allocationCycle(fund, today);
+        const due = getPeriodForDate(fund, cycle.end).start;
+        // Removed and goal-capped contributions also settle their cycle.
+        const settled = db.prepare(`SELECT 1 FROM operational_fund_allocation_history
+          WHERE fund_id = ? AND period_start BETWEEN ? AND ?`).get(id, cycle.start, cycle.end);
+        const until = settled || due <= (existing.scheduleStartedOn || existing.createdOn)
+          ? cycle.nextStart : cycle.start;
+        // Re-editing a pending change must retain the original historical day.
+        const prior = existing.scheduleDays.find(row => row.untilCycle >= until);
+        db.prepare('DELETE FROM operational_fund_schedule_days WHERE fund_id = ? AND until_cycle >= ?').run(id, until);
+        db.prepare('INSERT INTO operational_fund_schedule_days VALUES (?, ?, ?)').run(
+          id, until, prior?.allocationDay ?? existing.weeklyStartDay ?? existing.anchorDay);
+      }
       const periodConfigurationChanged =
         existing.includePriorSpending !== fund.includePriorSpending ||
         existing.accountKey !== fund.accountKey ||
         existing.fundType !== fund.fundType ||
         existing.allocationMode !== fund.allocationMode ||
         existing.initialBalanceCents !== fund.initialBalanceCents ||
-        existing.periodType !== fund.periodType ||
-        existing.weeklyStartDay !== fund.weeklyStartDay ||
-        existing.anchorMonth !== fund.anchorMonth ||
-        existing.anchorDay !== fund.anchorDay;
+        cadenceChanged ||
+        (dayChanged && fund.allocationMode !== 'scheduled');
       if (periodConfigurationChanged) {
         db.prepare('DELETE FROM operational_fund_current_state WHERE fund_id = ?').run(id);
       }

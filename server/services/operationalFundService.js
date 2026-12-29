@@ -81,7 +81,7 @@ export class OperationalFundService {
       let checkpoint = this.repository.getCurrentState(fund.id);
       // Rebuild dated adjustments and manual spending from opening. The schedule
       // activation date prevents that replay from inventing earlier contributions.
-      if ((fund.adjustments?.length || fund.scheduleStartedOn || fund.removedAllocationPeriods?.length || fund.includePriorSpending) && fund.periodType !== 'all-time') {
+      if (((!checkpoint && fund.scheduleDays?.length) || fund.adjustments?.length || fund.scheduleStartedOn || fund.removedAllocationPeriods?.length || fund.includePriorSpending) && fund.periodType !== 'all-time') {
         const firstRecorded = fund.recordedAllocationHistory.at(-1);
         const replayStart = fund.includePriorSpending
           ? fund.fundType === 'sinking' && (fund.scheduleStartedOn || fund.adjustments?.length)
