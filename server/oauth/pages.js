@@ -28,8 +28,13 @@ It cannot edit your financial records or change settings.</p>
 
 const date = ms => new Date(ms).toUTCString();
 const revoke = (id, label) => `<form method="post"><button name="id" value="${id}">${label}</button></form>`;
-export const connections = rows => page('Connected Applications', `
+export const connections = (rows, activity) => page('Connected Applications', `
 <p><a href="/">Return to dashboard</a></p>
+<section><h2>Recent OAuth requests</h2>
+<small>Last 10 minutes, newest first. Includes all clients and unauthenticated MCP probes.
+<a href="/oauth/connections">Refresh</a></small>
+<p>${activity.map(event => `<small>${date(event.time)} · ${event.status} ${event.method} ${event.path}</small>`).join('<br>') ||
+    'No recent requests.'}</p></section>
 <p>OAuth access is read-only. Revoking a connection immediately invalidates its tokens.
 Static API keys are managed separately.</p>
 ${rows.length ? revoke('all', 'Revoke all OAuth connections') : 'No connections yet.'}

@@ -130,3 +130,23 @@ On an isolated staging server with synthetic data, check the following in order.
 
 The local SDK and Chromium smoke tests cover the server side. Live client
 registration and the exact callback still require confirmation before rollout.
+
+## Troubleshoot automatic discovery
+
+Enter the server URL ending in `/mcp` and select OAuth. Leave discovery automatic.
+Sign in as admin and visit `/oauth/connections`. Retry discovery once and refresh
+**Recent OAuth requests**. This shows the latest 20 matching events from the last
+ten minutes for all clients, including unauthenticated probes. Only time, method,
+a fixed path and response status are retained in memory. Restarting clears the list.
+
+- A 401 on /mcp is the expected initial challenge. Metadata GETs should return 200.
+  OPTIONS requests may precede them and return 204. Clients may cache or skip steps.
+- Direct SDK lookup at /.well-known/oauth-authorization-server/mcp returns the
+  same metadata as the root issuer. Unsupported OpenID discovery paths return 404
+  so clients can continue fallback instead of parsing the dashboard as JSON.
+- A POST to /oauth/register means a client reached registration. A 400 there warrants
+  checking the registration requirements above.
+- If no new entries appear, load /.well-known/oauth-protected-resource/mcp in
+  your browser and refresh the admin page as a control. A new entry confirms the
+  dashboard can see that request. No entries from a retry can indicate client caching,
+  a different discovery path or an upstream issue. Do not relax callback validation.

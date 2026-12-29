@@ -1,6 +1,6 @@
 import { once } from 'node:events';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
+import { auth, discoverOAuthMetadata } from '@modelcontextprotocol/sdk/client/auth.js';
 import { createProvider } from './provider.js';
 import { createApp } from '../app.js';
 import { config } from '../config.js';
@@ -200,4 +200,36 @@ it('rejects absent Origin and keeps the management form usable with same-origin 
   expect((await post('/oauth/authorize', data, { Origin: 'null' })).status).toBe(403);
   expect((await post('/oauth/authorize', data)).status).toBe(303);
   expect((await fetchFn('/oauth/connections')).headers.get('referrer-policy')).toBe('same-origin');
+});
+
+it('discovers authorization metadata directly from the MCP URL without parsing the dashboard', async () => {
+  const result = await discoverOAuthMetadata(issuer + '/mcp', {}, fetchFn);
+  expect(result.issuer).toBe(issuer);
+  expect(result.registration_endpoint).toBe(issuer + '/oauth/register');
+  for (const path of ['/.well-known/openid-configuration', '/mcp/.well-known/openid-configuration',
+    '/.well-known/oauth-authorization-server/unknown']) {
+    expect((await fetchFn(path)).status).toBe(404);
+  }
+});
+
+it('supports discovery preflights and exposes only the public challenge on MCP', async () => {
+  for (const path of ['/mcp', '/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-authorization-server']) {
+    const res = await fetchFn(path, { method: 'OPTIONS', headers: { Origin: 'https://chat.example',
+      'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'mcp-protocol-version' } });
+    expect(res.headers.get('access-control-allow-headers')).toMatch(/mcp-protocol-version/i);
+  }
+  const challenge = await fetchFn('/mcp');
+  expect(challenge.headers.get('access-control-expose-headers')).toMatch(/www-authenticate/i);
+  expect((await api('/mcp', 'legacy')).headers.has('access-control-allow-origin')).toBe(false);
+  expect((await fetchFn('/mcp/write')).headers.has('access-control-allow-origin')).toBe(false);
+});
+
+it('shows only safe discovery details to authenticated admins', async () => {
+  await fetchFn('/.well-known/oauth-authorization-server/mcp?state=private-value');
+  const login = await fetchFn('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password }) });
+  const Cookie = login.headers.get('set-cookie').split(';')[0];
+  const history = await (await fetchFn('/oauth/connections', { headers: { Cookie } })).text();
+  expect(history).toContain('200 GET /.well-known/oauth-authorization-server/mcp');
+  expect(history).not.toContain('private-value');
 });

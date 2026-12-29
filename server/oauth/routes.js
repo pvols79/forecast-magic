@@ -24,11 +24,36 @@ export function installOAuth(app) {
   const resource = issuer + '/mcp';
   const metadata = issuer + '/.well-known/oauth-protected-resource/mcp';
   const grants = ['authorization_code', 'refresh_token'];
-  app.get(['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'],
-    (req, res) => res.set('Access-Control-Allow-Origin', '*').json({
+  const resources = ['/.well-known/oauth-protected-resource/mcp', '/.well-known/oauth-protected-resource'];
+  const servers = ['/.well-known/oauth-authorization-server', '/.well-known/oauth-authorization-server/mcp'];
+  const probes = ['/mcp', ...resources, ...servers, '/.well-known/openid-configuration',
+    '/.well-known/openid-configuration/mcp', '/mcp/.well-known/openid-configuration',
+    '/oauth/register', '/oauth/authorize', '/oauth/token'];
+  // Bounded, process-local diagnostics. Store fixed labels only, never request data.
+  const activity = [];
+  app.all(probes, (req, res, next) => {
+    const path = probes.find(item => item === req.path.toLowerCase().replace(/\/$/, ''));
+    const method = req.method;
+    if (path && ['OPTIONS', 'HEAD', 'GET', 'POST'].includes(method)) {
+      res.once('finish', () => {
+        if (path === '/mcp' && method !== 'OPTIONS' && res.statusCode !== 401) return;
+        activity.unshift({ time: Date.now(), method, path, status: res.statusCode });
+        activity.length = Math.min(activity.length, 20);
+      });
+    }
+    next();
+  });
+
+  app.options(['/mcp', ...resources, ...servers], (req, res) => res.set({
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': req.path.startsWith('/mcp') ? 'GET, HEAD, POST, OPTIONS' : 'GET, HEAD, OPTIONS',
+    'Access-Control-Allow-Headers': 'Accept, Content-Type, MCP-Protocol-Version',
+  }).sendStatus(204));
+
+  app.get(resources, (req, res) => res.set('Access-Control-Allow-Origin', '*').json({
       resource, authorization_servers: [issuer], scopes_supported: [scope], bearer_methods_supported: ['header'],
     }));
-  app.get('/.well-known/oauth-authorization-server', (req, res) =>
+  app.get(servers, (req, res) =>
     res.set('Access-Control-Allow-Origin', '*').json({
       issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token',
       registration_endpoint: issuer + '/oauth/register', revocation_endpoint: issuer + '/oauth/revoke',
@@ -36,6 +61,10 @@ export function installOAuth(app) {
       scopes_supported: [scope], response_types_supported: ['code'], grant_types_supported: grants,
       code_challenge_methods_supported: ['S256'],
     }));
+
+  // Unknown discovery paths must never fall through to the SPA's HTTP 200 HTML.
+  app.all(/^\/(?:mcp\/)?\.well-known\/(?:oauth-|openid-configuration)/i, (req, res) =>
+    res.set('Access-Control-Allow-Origin', '*').status(404).json({ error: 'Metadata unavailable' }));
 
   app.use('/oauth', (req, res, next) => {
     // no-referrer makes Chromium send Origin: null on same-site form submissions.
@@ -96,7 +125,7 @@ export function installOAuth(app) {
     res.redirect(303, target.href);
   });
 
-  app.get('/oauth/connections', requireAdmin, (req, res) => res.send(connections(provider.history())));
+  app.get('/oauth/connections', requireAdmin, (req, res) => res.send(connections(provider.history(), activity.filter(event => Date.now() - event.time < 600000))));
   app.post('/oauth/connections', requireAdmin, sameOrigin, form, (req, res) => {
     if (typeof req.body?.id !== 'string') return res.sendStatus(400);
     provider.revoke(req.body.id, 'Admin revoked');
@@ -107,6 +136,8 @@ export function installOAuth(app) {
     const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')?.[1];
     if (token && ((config.auditReadToken && tokensMatch(token, config.auditReadToken)) ||
       provider.accept(token))) return next();
+    res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'WWW-Authenticate',
+      'Cache-Control': 'no-store' });
     res.set('WWW-Authenticate', `Bearer resource_metadata="${metadata}", scope="${scope}"`);
     return res.status(401).json({ error: 'Read authorization required' });
   };
