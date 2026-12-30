@@ -134,9 +134,9 @@ const ForecastDetail = ({ projection, account }) => {
         ]))} />
       </Section>
       <Section title={`Future fund period changes · ${allocations.length} occurrences`}>
-        <Text fontSize="sm" color="gray.500" mt={2}>Period opening combines the amount already held with the new allocation before same-day spending or adjustments. Only the new allocation reduces available cash. Zero contributions may reflect a reached goal, an ended schedule, a manual schedule, or a removed occurrence.</Text>
-        <ReportTable numericFrom={2} headers={['Date / fund', 'Source', 'Carry-in', 'New allocation', 'Period opening']} rows={allocations.map(row => [
-          `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.carryInCents), money(row.allocationCents), money(periodOpening(row)),
+        <Text fontSize="sm" color="gray.500" mt={2}>Period opening combines the amount already held with the new allocation before same-day spending or adjustments. New allocations reduce available cash. Any balance above a rollover cap returns to Available to Spend. Zero contributions may reflect a reached goal, an ended schedule, a manual schedule, or a removed occurrence.</Text>
+        <ReportTable numericFrom={2} headers={['Date / fund', 'Source', 'Carry-in', 'New allocation', 'Released', 'Period opening']} rows={allocations.map(row => [
+          `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.carryInCents), money(row.allocationCents), money(row.releasedCents ?? 0), money(periodOpening(row)),
         ])} />
       </Section>
       <Section title={`Future spending against funds · ${drawdowns.length} changes`}>

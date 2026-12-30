@@ -171,6 +171,9 @@ const CashFlowChart = ({ data, keyEvents, projectionDays = [], openingBalance, s
               boundaryAnnotations.forEach(annotation => {
                 const source = annotation.sourceFundName || annotation.name;
                 details.push(`${source}: ${formatCurrency(annotation.carryInCents / 100)} carried + ${formatCurrency(annotation.allocationCents / 100)} new`);
+                if (annotation.releasedCents > 0) {
+                  details.push(`Returned to Available to Spend: ${formatCurrency(annotation.releasedCents / 100)}`);
+                }
                 details.push(`Period opening: ${formatCurrency(periodOpening(annotation) / 100)}`);
               });
             }

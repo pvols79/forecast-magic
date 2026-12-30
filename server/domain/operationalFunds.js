@@ -273,7 +273,11 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
             : getRolloverCarry(previousRemainingCents, fund.rolloverMode, fund.rolloverCapCents);
           const allocationCents = contributionForBoundary(fund, carryInCents, date, anchorDate);
           const resultingRemainingCents = allocationCents + carryInCents;
-          const projectedReserveCents = fundState.projectedReserveCents + allocationCents;
+          const releasedCents = fundTypeFor(fund) === 'operating' && fund.rolloverMode === 'capped'
+            ? previousRemainingCents - carryInCents
+            : 0;
+          const reservedDeltaCents = allocationCents - releasedCents;
+          const projectedReserveCents = fundState.projectedReserveCents + reservedDeltaCents;
           const period = getPeriodForDate(fund, date);
           boundaryAnnotations.push({
             fundId: fund.id,
@@ -282,7 +286,8 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
             carryInCents,
             previousRemainingCents,
             resultingRemainingCents,
-            reservedDeltaCents: allocationCents,
+            releasedCents,
+            reservedDeltaCents,
             projectedReserveCents,
           });
           fundState = {

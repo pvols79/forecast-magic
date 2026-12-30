@@ -70,10 +70,11 @@ carry = previous remaining                 (full rollover)
 carry = min(previous remaining, cap)       (capped rollover)
 
 new remaining = allocation + carry
-future commitment delta = allocation
+released = previous remaining - carry for capped rollover, otherwise 0
+future commitment delta = allocation - released
 ```
 
-The Fund's period balance and its projected commitment are distinct. Rollover determines the new period's spendable Fund balance. Independently, every future period contributes one flat allocation to the chart's committed reserve. With 25 remaining and a 150 allocation, the new full-rollover Fund balance is 175 and the future projection adds only the new 150 commitment.
+The Fund's period balance and its projected commitment are distinct. Rollover determines the new period's spendable Fund balance. At each boundary, capped operating Funds release the excess to Available to Spend before reserving the next allocation. This does not change the bank balance. With 25 remaining and a 150 allocation, the new full-rollover Fund balance is 175 and the future projection adds only the new 150 commitment.
 
 For a no-rollover Fund, the period balance resets to the standard allocation. The projection still retains prior period commitments as assumed spending and adds the next allocation. This gives a Weekly 125 Fund the same linear balance effect as a weekly recurring 125 expense, while allowing actual transactions to draw down each period's Fund and prevent double-counting.
 

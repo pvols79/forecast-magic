@@ -38,7 +38,7 @@ export const selectUpcomingEvents = (events = [], historicalMissedEvents = [], a
     let available = cents(previous.availableBalance);
     for (const row of day.operationalFundAnnotations || []) {
       const delta = row.reservedDeltaCents ?? row.allocationCents;
-      if (!(delta > 0)) continue;
+      if (!delta) continue;
       available -= delta;
       const child = row.sourceFundName && row.sourceFundId !== row.fundId;
       cards.push({

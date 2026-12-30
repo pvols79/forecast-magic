@@ -75,3 +75,19 @@ it('counts ordinary activity before a commitment without displaying it', () => {
   expect(selectUpcomingEvents(events, [], days[0].date, days)).toEqual([{ ...events[4], balance: 50 }]);
   expect(selectUpcomingEvents(events.slice(0, 4), [], days[0].date)).toEqual([]);
 });
+
+it('returns cap excess to available cash without adding a ledger deposit', () => {
+  const anchorDate = '2026-08-16', endDate = '2026-08-31', accountKey = 'plaid:1';
+  const fund = { id: 1, accountKey, name: 'Dining Out', active: true, categoryIds: [10],
+    periodType: 'weekly', weeklyStartDay: 1, fundType: 'operating', allocationMode: 'scheduled',
+    allocationCents: 20000, rolloverMode: 'capped', rolloverCapCents: 20000,
+    createdOn: anchorDate, allocationEndDate: '2026-08-24' };
+  const ledger = projectCashFlow([{ key: accountKey, balance: 1000 }], [], accountKey, 1, { anchorDate, endDate });
+  const funds = projectOperationalFunds({ funds: [fund], transactions: [], accountKey, anchorDate, endDate });
+  const { dailyBalances } = applyOperationalFunds(ledger, funds);
+  expect(dailyBalances.at(-1)).toMatchObject({ ledgerBalance: 1000, availableBalance: 800 });
+  const cards = selectUpcomingEvents([], [], anchorDate, dailyBalances);
+  expect(cards.map(row => [row.date, row.amount, row.balance])).toEqual([
+    ['2026-08-17', -200, 600], ['2026-08-31', 200, 800],
+  ]);
+});
