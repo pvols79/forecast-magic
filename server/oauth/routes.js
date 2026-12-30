@@ -15,7 +15,7 @@ function registrationReason(client, allowed) {
   const issues = registrationIssues(client, allowed);
   const callbacks = client.redirect_uris;
   if (callbacks.length <= 10) {
-    const rejected = callbacks.filter(uri => !allowed.includes(uri)).map(uri => {
+    const rejected = callbacks.filter(uri => !allowed(uri)).map(uri => {
       const match = uri.length <= 512 && uri.match(
         /^https:\/\/(?:chatgpt\.com|(?:chat|platform|auth|admin)\.openai\.com)\/[a-zA-Z0-9_./-]{0,180}(?=[?#]|$)/
       );
@@ -30,16 +30,20 @@ function registrationReason(client, allowed) {
 export function installOAuth(app, multiUser = false) {
   const issuer = process.env.OAUTH_ISSUER;
   if (!issuer) return;
-  const redirects = (process.env.OAUTH_REDIRECT_URIS || '').split(',').map(s => s.trim());
+  const dynamic = process.env.OAUTH_ALLOW_CHATGPT_DYNAMIC_REDIRECTS === 'true';
+  const list = process.env.OAUTH_REDIRECT_URIS || '';
+  const redirects = list ? list.split(',').map(s => s.trim()) : [];
+  const allowed = uri => redirects.includes(uri) ||
+    (dynamic && typeof uri === 'string' && /^https:\/\/chatgpt\.com\/connector\/oauth\/[A-Za-z0-9_-]{12}$/.test(uri));
   if ((!multiUser && (!config.adminPassword.trim() || config.adminPassword === 'change-this-password')) ||
       !process.env.SESSION_SECRET || config.sessionSecret.trim().length < 32 || config.sessionSecret === 'replace-with-a-long-random-value' ||
       new URL(issuer).origin !== issuer || !issuer.startsWith('https://') ||
-      redirects.some(uri => !uri.startsWith('https://') || new URL(uri).username ||
+      (!dynamic && !redirects.length) || redirects.some(uri => !uri.startsWith('https://') || new URL(uri).username ||
         new URL(uri).password || new URL(uri).href !== uri || /[?#]/.test(uri))) {
     throw new Error('OAuth requires admin credentials, HTTPS origin and exact HTTPS callback URLs');
   }
 
-  const provider = createProvider(issuer, redirects);
+  const provider = createProvider(issuer, allowed);
   const resource = issuer + '/mcp';
   const metadata = issuer + '/.well-known/oauth-protected-resource/mcp';
   const grants = ['authorization_code', 'refresh_token'];
@@ -60,7 +64,7 @@ export function installOAuth(app, multiUser = false) {
         if (path === '/oauth/register' && method === 'POST' && res.statusCode === 400) {
           const parsed = OAuthClientMetadataSchema.safeParse(req.body);
           reason = parsed.success
-            ? registrationReason(parsed.data, redirects)
+            ? registrationReason(parsed.data, allowed)
             : 'invalid JSON or client metadata format';
         }
         activity.unshift({ time: Date.now(), method, path, status: res.statusCode, reason });

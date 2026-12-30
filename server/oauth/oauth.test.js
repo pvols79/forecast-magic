@@ -25,6 +25,7 @@ const original = { ...config };
 
 beforeEach(async () => {
   vi.stubEnv('SESSION_SECRET', 'a'.repeat(40));
+  vi.stubEnv('OAUTH_ALLOW_CHATGPT_DYNAMIC_REDIRECTS', 'false');
   vi.stubEnv('OAUTH_ISSUER', issuer);
   vi.stubEnv('OAUTH_REDIRECT_URIS', callback);
   Object.assign(config, { adminPassword: password, sessionSecret: 'a'.repeat(40), auditReadToken: 'legacy' });
@@ -153,7 +154,7 @@ it('rejects untrusted registrations and insecure configuration', async () => {
 it('keeps grants independent and enforces code, idle and absolute lifetimes', () => {
   let time = Date.now();
   const day = 86400000;
-  const provider = createProvider(issuer, [callback], () => time);
+  const provider = createProvider(issuer, uri => uri === callback, () => time);
   const client = provider.clientsStore.registerClient({ client_id: 'one', redirect_uris: [callback],
     token_endpoint_auth_method: 'none' });
   const issue = () => provider.approve({ client_id: 'one', redirect_uri: callback, code_challenge: 'proof' });
@@ -255,4 +256,32 @@ it('shows only safe discovery details to authenticated admins', async () => {
   expect(history).toContain('https://platform.openai.com/test [suffix hidden]');
   expect(history).not.toContain('evil.example');
   expect(history).not.toContain('private-value');
+});
+
+it('opts into rotating ChatGPT callbacks and binds each registration to its own URL', async () => {
+  const first = 'https://chatgpt.com/connector/oauth/abcdef-gh_12';
+  const second = 'https://chatgpt.com/connector/oauth/ABCDEF123456';
+  const register = uri => fetchFn('/oauth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...client.clientMetadata, redirect_uris: [uri] }) });
+  expect((await register(first)).status).toBe(400);
+  server.close();
+  vi.stubEnv('OAUTH_ALLOW_CHATGPT_DYNAMIC_REDIRECTS', 'true');
+  server = createApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  local = 'http://127.0.0.1:' + server.address().port;
+  for (const uri of [first + '?x', first + '#x', first + '/', first + 'x', first.slice(0, -1),
+    first.replace('https:', 'http:'), first.replace('.com', '.com.example'),
+    first.replace('abcdef', 'abc%2F'), first.replace('connector', 'other')]) {
+    expect((await register(uri)).status).toBe(400);
+  }
+  expect((await register(callback)).status).toBe(201);
+  expect((await register(second)).status).toBe(201);
+  client.redirectUrl = first;
+  client.clientMetadata.redirect_uris = [first];
+  await prompt();
+  const swapped = new URL(location);
+  swapped.searchParams.set('redirect_uri', second);
+  expect((await fetchFn(swapped)).status).toBe(400);
+  expect(await connect(await authorize())).toBe('AUTHORIZED');
 });

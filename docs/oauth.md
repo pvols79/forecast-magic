@@ -27,7 +27,8 @@ or `/mcp/write`. Static keys remain valid and have a separate lifecycle.
 
    Use canonical HTTPS URLs without wildcards, query strings, fragments or userinfo.
    Unknown callbacks are rejected before redirect. Never approve a URL just because
-   it appeared in a registration request.
+   it appeared in a registration request. For ChatGPT DCR, see the opt-in below.
+   You can omit the static list when using only dynamic ChatGPT callbacks.
 4. Use one application instance behind one trusted TLS proxy, as in the Nginx
    example. Preserve Host, Origin, Authorization, forwarded protocol and the real
    client IP. Restrict direct access to the application port. Forward
@@ -109,14 +110,22 @@ Review against the [MCP authorization specification](https://modelcontextprotoco
 Treat the client callback and Forecast Magic resource as separate URLs. The resource
 is the issuer plus `/mcp`. The callback is hosted by the client. Check the current
 [OpenAI authentication guide](https://developers.openai.com/apps-sdk/build/auth/)
-and the client setup screen before setting the allowlist. A historical callback
-candidate is `https://chatgpt.com/connector_platform_oauth_redirect`. It has not been
-verified against the current live client. Do not add a review-only callback unless
-you are actually submitting an app for review.
+and the client setup screen before setting the allowlist.
+
+For ChatGPT Dynamic Client Registration, set
+`OAUTH_ALLOW_CHATGPT_DYNAMIC_REDIRECTS=true` in the service environment and
+recreate the container. This defaults to false and supplements any exact static
+callbacks. It trusts HTTPS paths on `chatgpt.com/connector/oauth/` with exactly
+12 ASCII letters, digits, underscores or hyphens, based on the observed callback.
+New setup attempts may use new IDs. No wildcard or per-attempt edit is needed.
+Registration does not establish client identity. Approve only requests you
+initiated. Authorization and code exchange still require the registered callback.
+Turning this off blocks grants relying on dynamic callbacks after restart unless
+also explicitly allowed. Revoke unwanted grants before changing the setting.
 
 On an isolated staging server with synthetic data, check the following in order.
 
-1. Confirm the trusted callback independently. Configure only that exact value.
+1. Confirm the trusted callback independently. Select exact callbacks or the ChatGPT rule above.
    Never automatically trust a URL submitted to public registration.
 2. Check that the client discovers the issuer and posts to `/oauth/register`.
    Expect HTTP 201 for a public client with `token_endpoint_auth_method=none`.

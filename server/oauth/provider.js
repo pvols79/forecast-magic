@@ -19,7 +19,7 @@ export function registrationIssues(client, allowed) {
   }
   const redirects = client.redirect_uris;
   if (!redirects.length || redirects.length > 10) issues.push('invalid redirect count');
-  else if (redirects.some(uri => !allowed.includes(uri))) {
+  else if (redirects.some(uri => !allowed(uri))) {
     issues.push('redirect URI outside OAUTH_REDIRECT_URIS');
   }
   if (client.scope && client.scope !== scope) issues.push('unsupported scope');
@@ -28,14 +28,13 @@ export function registrationIssues(client, allowed) {
   return issues;
 }
 
-export function createProvider(issuer, allowed, now = Date.now) {
+export function createProvider(issuer, validRedirect, now = Date.now) {
   const db = getDatabase();
   const resource = issuer + '/mcp';
-  const validRedirect = uri => allowed.includes(uri);
   const clientsStore = {
     registerClient(client) {
       const redirects = client.redirect_uris;
-      if (registrationIssues(client, allowed).length) {
+      if (registrationIssues(client, validRedirect).length) {
         throw new InvalidClientMetadataError('Use a permitted redirect, public client and read scope');
       }
       withTransaction(() => {
