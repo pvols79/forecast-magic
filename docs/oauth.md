@@ -139,7 +139,7 @@ Enter the server URL ending in `/mcp` and select OAuth. Leave discovery automati
 Sign in as admin and visit `/oauth/connections`. Retry discovery once and refresh
 **Recent OAuth requests**. This shows the latest 20 matching events from the last
 ten minutes for all clients, including unauthenticated probes. Only time, method,
-a fixed path, response status and fixed registration failure labels are retained in memory. Restarting clears the list.
+a fixed path, response status and registration failure diagnostics are retained in memory. Restarting clears the list.
 
 - A 401 on /mcp is the expected initial challenge. Metadata GETs should return 200.
   OPTIONS requests may precede them and return 204. Clients may cache or skip steps.
@@ -148,7 +148,10 @@ a fixed path, response status and fixed registration failure labels are retained
   so clients can continue fallback instead of parsing the dashboard as JSON.
 - A POST to /oauth/register means a client reached registration. A 400 shows which
   checks failed. Compare callback mismatches with the client's documented redirect
-  before changing the allowlist. Raw request bodies and redirect values stay out of the feed.
+  before changing the allowlist. For ChatGPT and selected OpenAI hosts, admins can see
+  simple rejected callback paths. Other origins, credentials, query strings and
+  fragments are hidden. Any caller can submit a path. Verify it independently.
+  Never allow a truncated value or add wildcards.
 - If no new entries appear, load /.well-known/oauth-protected-resource/mcp in
   your browser and refresh the admin page as a control. A new entry confirms the
   dashboard can see that request. No entries from a retry can indicate client caching,

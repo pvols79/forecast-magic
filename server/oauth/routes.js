@@ -10,6 +10,23 @@ import { OAuthClientMetadataSchema } from '@modelcontextprotocol/sdk/shared/auth
 import { createProvider, random, registrationIssues, scope } from './provider.js';
 import { connections, consent } from './pages.js';
 
+// Public registration is untrusted. Display only simple paths on known origins.
+function registrationReason(client, allowed) {
+  const issues = registrationIssues(client, allowed);
+  const callbacks = client.redirect_uris;
+  if (callbacks.length <= 10) {
+    const rejected = callbacks.filter(uri => !allowed.includes(uri)).map(uri => {
+      const match = uri.length <= 512 && uri.match(
+        /^https:\/\/(?:chatgpt\.com|(?:chat|platform|auth|admin)\.openai\.com)\/[a-zA-Z0-9_./-]{0,180}(?=[?#]|$)/
+      );
+      if (!match || new URL(match[0]).href !== match[0]) return '[hidden]';
+      return match[0] + (uri === match[0] ? '' : ' [suffix hidden]');
+    });
+    if (rejected.length) issues.push('Unverified callback(s) — ' + [...new Set(rejected)].join(', '));
+  }
+  return issues.join(', ') || 'registration request rejected';
+}
+
 export function installOAuth(app, multiUser = false) {
   const issuer = process.env.OAUTH_ISSUER;
   if (!issuer) return;
@@ -31,7 +48,7 @@ export function installOAuth(app, multiUser = false) {
   const probes = ['/mcp', ...resources, ...servers, '/.well-known/openid-configuration',
     '/.well-known/openid-configuration/mcp', '/mcp/.well-known/openid-configuration',
     '/oauth/register', '/oauth/authorize', '/oauth/token'];
-  // Bounded, process-local diagnostics. Store fixed labels only, never request data.
+  // Bounded, process-local diagnostics. Never retain bodies or raw error messages.
   const activity = [];
   app.all(probes, (req, res, next) => {
     const path = probes.find(item => item === req.path.toLowerCase().replace(/\/$/, ''));
@@ -43,7 +60,7 @@ export function installOAuth(app, multiUser = false) {
         if (path === '/oauth/register' && method === 'POST' && res.statusCode === 400) {
           const parsed = OAuthClientMetadataSchema.safeParse(req.body);
           reason = parsed.success
-            ? registrationIssues(parsed.data, redirects).join(', ') || 'registration request rejected'
+            ? registrationReason(parsed.data, redirects)
             : 'invalid JSON or client metadata format';
         }
         activity.unshift({ time: Date.now(), method, path, status: res.statusCode, reason });

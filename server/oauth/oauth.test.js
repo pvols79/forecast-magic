@@ -234,6 +234,11 @@ it('shows only safe discovery details to authenticated admins', async () => {
       scope: 'private-value', grant_types: ['private-value'], response_types: ['private-value'] },
     { redirect_uris: [callback] },
     { redirect_uris: 'private-value' },
+    { token_endpoint_auth_method: 'none', redirect_uris: [
+      'https://chatgpt.com/example/callback', 'https://platform.openai.com/test?private-value',
+      'https://chatgpt.com.evil.example/private-value', 'https://private-value@chatgpt.com/test',
+      'https://chatgpt.com/test#private-value',
+    ] },
   ]) {
     const response = await fetchFn('/oauth/register', { method: 'POST',
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -246,5 +251,8 @@ it('shows only safe discovery details to authenticated admins', async () => {
     'token_endpoint_auth_method omitted', 'invalid JSON or client metadata format']) {
     expect(history).toContain(label);
   }
+  expect(history).toContain('Unverified callback(s) — https://chatgpt.com/example/callback');
+  expect(history).toContain('https://platform.openai.com/test [suffix hidden]');
+  expect(history).not.toContain('evil.example');
   expect(history).not.toContain('private-value');
 });
