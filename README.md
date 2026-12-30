@@ -199,11 +199,10 @@ The Daily Highlight also includes a read-only count and summary of High- and Med
 
 ## Financial Health Audit
 
-`POST /api/financial-audit/runs` creates an immutable, account-scoped health snapshot. It compares current Lunch Money data with optional Capital One CSV and n8n alert evidence, reports stale or missing imports, transaction changes, tag compliance, duplicate candidates, source totals, Fund reservations, missed-recurring adjustments, and any unexplained balance difference.
-
-The audit is advisory and non-destructive. It does not connect directly to Plaid, change Lunch Money, hide unresolved transactions from the forecast, or automatically resolve findings. Missing bank transactions are asserted only when current Capital One evidence covers the date being checked.
-
-The same read-only capabilities are available to compatible conversational clients through the Streamable HTTP MCP endpoint at `/mcp`. Use [native OAuth](docs/oauth.md) or the dedicated `AUDIT_READ_TOKEN`. Evidence uploads use a separate `AUDIT_INGEST_TOKEN` that should never be given to ChatGPT. See [Financial Health Audit](docs/financial_audit.md) for setup, REST examples, n8n integration, MCP tools, security boundaries, and ChatGPT connectivity constraints.
+Reconcile bank files in ChatGPT using [live Lunch Money reads](docs/financial_audit.md).
+[Scoped OAuth](docs/oauth.md) supports owner-confirmed forecast checkpoints.
+Legacy snapshots remain available for historical review. Evidence upload and new
+server-side audit runs have been retired, including n8n evidence ingestion.
 
 The Share Report menu requests a fresh PDF for the selected account and active Admin or Household view. It can open the native file-share sheet, download the PDF, or open the browser print dialog. The PDF is streamed from memory and uses the same report model as the JSON API.
 

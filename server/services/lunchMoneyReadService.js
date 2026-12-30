@@ -41,7 +41,8 @@ export class LunchMoneyReadService {
       this.lunchMoney.getManualAccounts(), this.lunchMoney.getPlaidAccounts(),
       this.lunchMoney.getCategories(), this.lunchMoney.getTags(),
     ]);
-    return { fetchedAt: new Date().toISOString(), accounts: [...manual, ...plaid], categories, tags,
+    return { timezone: this.lunchMoney.settingsRepository?.get('timezone') || 'UTC',
+      fetchedAt: new Date().toISOString(), accounts: [...manual, ...plaid], categories, tags,
       guidance: reconciliationGuidance };
   }
 

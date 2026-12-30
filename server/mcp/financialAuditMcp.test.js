@@ -83,14 +83,8 @@ describe('Forecast Magic audit MCP server', () => {
     });
   });
 
-  it('publishes compact server-side audit tools', async () => {
+  it('retains historical lookups without server-side reconciliation', async () => {
     const service = {
-      runCompactAudit: async input => ({
-        auditId: 7,
-        account: { key: input.accountKey },
-        highPriorityFindings: [],
-        responseSize: { estimatedTokens: 120 },
-      }),
       getAuditFindings: input => ({
         auditId: input.auditId,
         findings: [],
@@ -109,17 +103,8 @@ describe('Forecast Magic audit MCP server', () => {
     await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
 
     const names = (await client.listTools()).tools.map(tool => tool.name);
-    expect(names).toEqual(expect.arrayContaining(['audit_run', 'audit_get_findings', 'audit_get_evidence']));
-
-    const response = await client.callTool({
-      name: 'audit_run',
-      arguments: { accountKey: 'plaid:123', anchorDate: '2026-09-06', findingLimit: 3 },
-    });
-    expect(response.structuredContent.result).toMatchObject({
-      auditId: 7,
-      account: { key: 'plaid:123' },
-      responseSize: { estimatedTokens: 120 },
-    });
+    expect(names).toEqual(expect.arrayContaining(['audit_get_findings', 'audit_get_evidence']));
+    expect(names).not.toContain('audit_run');
   });
   it('isolates explicit clearance mutations to the write server and validates confirmation', async () => {
     const clearances = {

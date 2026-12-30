@@ -1,8 +1,10 @@
 # Reconciled forecast baseline
 
-The dedicated reconciliation chat saves each successful reconciliation through the authenticated write MCP tool record_forecast_validation. The retired upload screen and routes are gone. Historical evidence remains stored.
-
-Supply accountKey, verifiedAt (timestamp with timezone), workingBalanceCents after pending and outstanding commitments and before funds, reason, confirmedReconciled true, startDate (LM coverage start including padding), and included (pairs of string LM ID and signed integer cents for every LM row through the local evidence date). Use individual split children. Save only a complete register with no unresolved duplicates or missing representations. The server compares IDs and amounts against fresh LM data. The on-demand scripts/save-forecast-validation.mjs helper verifies read-back and uses Keychain only when invoked. The deployed server needs both migrations and the new MCP tools.
+Use ChatGPT for bank comparison. Keep CSVs, statements and screenshots in the
+conversation. Follow the [checkpoint approval workflow](oauth.md) after a complete,
+passed reconciliation. The OAuth tool expects objects with string id and signed
+integer cents. Include all original LM rows, including split children, from the
+padded start through the local evidence day. Read back the checkpoint after approval.
 
 The latest baseline for each account replaces the previous starting point. Until one exists the synced-balance calculation remains available. Every refresh rebuilds changes from baseline IDs. Tags and historical clearances do not control these changes. Amount edits contribute the difference. New activity contributes its signed amount even on the same day. A unique API/manual or pending payment and Plaid import with the same normalized payee and amount within five days count once. Review flagged overlaps, ambiguous matches, late activity and disappearing records. Missing baseline amounts stay included until another reconciliation. Changed payees or amounts on replacement IDs can require a fresh reconciliation. The model cannot detect activity absent from LM.
 

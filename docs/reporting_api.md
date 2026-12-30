@@ -98,7 +98,7 @@ Needs-attention items include `daysPastDue`, `daysUntilDue`, and exactly one urg
 
 Household reports include only Household-visible Fund cards and omit `duplicateReview`. Admin reports include all active selected-account Fund cards and the read-only Duplicate Review summary. Every Fund card includes `householdVisible`. Ignored duplicate pairs are excluded; High- and Medium-confidence candidates are listed in the compact report, while `confidenceCounts.low` reports the number of Low-confidence suggestions visible in the Admin Duplicate Review UI. The reporting endpoint cannot resolve or ignore candidates.
 
-`financialHealth` contains the latest saved audit summary and is available in both report views. It does not expose the audit credential or raw evidence uploads. When no audit has been completed for the selected account, its status is `not_assessable` with a reason. Report generation does not automatically run a new audit; automation can call `POST /api/financial-audit/runs` first when it requires current evidence. See [Financial Health Audit](financial_audit.md).
+`financialHealth` contains the latest saved audit summary and is available in both report views. It does not expose the audit credential or raw evidence uploads. When no audit has been completed for the selected account, its status is `not_assessable` with a reason. This summary is historical. Use live Lunch Money reads in ChatGPT for a current assessment. See [Financial Health Audit](financial_audit.md).
 
 ## Ad Hoc PDF
 

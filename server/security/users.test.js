@@ -192,6 +192,11 @@ it('requires a scoped grant and a separate owner confirmation for each MCP check
   lm.mockResolvedValue([{ accountKey, date: startDate, transactionId: 7, amount: -1 }]);
   expect((await post(path, save, owner.cookie)).status).toBe(200);
   expect((await post(path, save, owner.cookie)).status).toBe(410);
+  const readback = await rpc('tools/call', { name: 'get_forecast_validation', arguments: { accountKey } });
+  expect(readback.structuredContent.result).toMatchObject({
+    workingBalanceCents: 12345, verifiedAt: '2025-03-02T12:00:00Z', baselineDay: '2025-03-02',
+    savedAt: expect.any(String), reason: '<script>untrusted</script>',
+  });
   expect(history()).toEqual([{ approved_by: 'owner', oauth_grant_id: expect.any(String) }]);
   expect(await (await get('/security', owner.cookie)).text()).toContain('Approved OAuth checkpoint');
   const cancelled = await propose();
