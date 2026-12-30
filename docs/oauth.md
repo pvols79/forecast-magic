@@ -3,10 +3,33 @@
 
 For an internet-facing dashboard, first enable [multi-user access](public-access.md). In that mode OAuth approval requires the owner username, password and a fresh second factor. The legacy ADMIN_PASSWORD is ignored.
 OAuth lets an app read financial data after the administrator approves a connection.
-Each approval creates an independent grant. The sole scope, `forecast:read`, covers
-**every tool on /mcp**, including transaction detail and audit execution. Review the
+Each approval creates an independent grant. The default scope, `forecast:read`, covers
+the read tools on /mcp, including transaction detail and audit execution. Review the
 tool list before enabling it. OAuth gives no access to REST, browser administration
 or `/mcp/write`. Static keys remain valid and have a separate lifecycle.
+
+## Reconcile through one ChatGPT connection
+
+1. Back up SQLite and deploy migration 020. Existing grants remain read-only.
+   With named accounts and MFA enabled, refresh OAuth discovery on the same
+   `/mcp` connection. Select both `forecast:read` and `forecast:write` as default
+   scopes and reconnect. Confirm the consent page mentions checkpoint requests.
+   Refresh the tool list. Token refresh alone cannot upgrade an old grant.
+2. After reconciling bank evidence, request `record_forecast_validation`.
+   Include the account key, evidence start date, verification timestamp with zone,
+   working balance in cents before reservations, reason, confirmedReconciled=true
+   and all transaction objects with string id and signed integer cents.
+   Anyone sharing the grant can propose a checkpoint, including Hal.
+3. Open the returned link in a browser signed in as the approving administrator.
+   Review account, amount, dates, evidence note and transaction list. Cancel to
+   test without writing. GET never saves. Only same-origin confirmation can save.
+   Single-use links expire after ten minutes, restart, or grant revocation.
+   One instance holds up to 50 pending requests. Reconcile again after a mismatch.
+4. Confirming checks live transaction identities and amounts, then records the
+   local forecast baseline, administrator and grant ID atomically. The owner
+   remains responsible for verifying the bank balance. Check Recent activity and
+   read back `get_forecast_validation`. Lunch Money and clearances stay unchanged.
+   To disable, revoke the grant and reconnect with read access alone.
 
 ## Enable on a staging deployment first
 
@@ -47,7 +70,7 @@ or `/mcp/write`. Static keys remain valid and have a separate lifecycle.
 - Add the public URL ending in `/mcp` in an OAuth-capable client. It must support
   public dynamic registration with token endpoint authentication method `none`,
   authorization code with S256 PKCE, and send the exact MCP resource on authorization.
-  Only the read scope or omitted scope is accepted. A supplied token request
+  Omitting scopes defaults to read access. A supplied token request
   resource must match. Confidential clients, client metadata documents, loopback
   redirects and additional scopes are outside this release.
 - Verify the callback on the consent page. Cancel once and confirm access is denied.
@@ -79,7 +102,7 @@ identifies apps by their allowlisted callback. No third-party identity provider 
 | POST /oauth/revoke | Revoke the grant using a current access or refresh token |
 | GET and POST /oauth/connections | Admin history and revocation |
 
-Pending approvals expire after five minutes or restart. Codes expire in 60 seconds.
+Pending connection approvals expire after five minutes or restart. Codes expire in 60 seconds.
 SQLite stores only hashes of codes and bearer credentials. Refresh invalidates the
 previous access token immediately. Serialize refresh requests. Reusing a spent
 refresh token revokes that grant, as does replaying a redeemed code with valid
@@ -139,8 +162,7 @@ On an isolated staging server with synthetic data, check the following in order.
 4. Expect POST `/oauth/token` to return 200, then verify a real tools/list call.
    Inspect method, path and status only. Never capture the raw requests in logs.
 
-The local SDK and Chromium smoke tests cover the server side. Live client
-registration and the exact callback still require confirmation before rollout.
+The local SDK and Chromium smoke tests cover the server side. Live ChatGPT read access was reported working. Checkpoint requests still need live verification.
 
 ## Troubleshoot automatic discovery
 

@@ -23,7 +23,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - Read-only financial health audits across Lunch Money, Capital One exports, n8n alerts, and Forecast Magic reservations
 - Independent balance validation saved by a reconciliation chat; forecasts continue from live LM data
 - REST and MCP interfaces for conversational troubleshooting and automation
-- [Optional native OAuth for read-only MCP clients](docs/oauth.md)
+- [Optional native OAuth for MCP clients](docs/oauth.md)
 - On-demand Admin or Household Daily Financial Highlight PDFs with share, download, and print actions
 - Persistent SQLite configuration for use across browsers and machines
 - Light and dark modes

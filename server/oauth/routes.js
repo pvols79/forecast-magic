@@ -1,3 +1,4 @@
+import { installCheckpoints } from './checkpoints.js';
 import { authenticate } from '../security/accounts.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
@@ -7,7 +8,7 @@ import { revocationHandler } from '@modelcontextprotocol/sdk/server/auth/handler
 import { requireAdmin, tokensMatch } from '../auth.js';
 import { config } from '../config.js';
 import { OAuthClientMetadataSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
-import { createProvider, random, registrationIssues, scope } from './provider.js';
+import { createProvider, random, registrationIssues, scope, wantsWrite, writeScope } from './provider.js';
 import { connections, consent } from './pages.js';
 
 // Public registration is untrusted. Display only simple paths on known origins.
@@ -44,6 +45,7 @@ export function installOAuth(app, multiUser = false) {
   }
 
   const provider = createProvider(issuer, allowed);
+  const supported = multiUser ? [scope, writeScope] : [scope];
   const resource = issuer + '/mcp';
   const metadata = issuer + '/.well-known/oauth-protected-resource/mcp';
   const grants = ['authorization_code', 'refresh_token'];
@@ -81,14 +83,14 @@ export function installOAuth(app, multiUser = false) {
   }).sendStatus(204));
 
   app.get(resources, (req, res) => res.set('Access-Control-Allow-Origin', '*').json({
-      resource, authorization_servers: [issuer], scopes_supported: [scope], bearer_methods_supported: ['header'],
+      resource, authorization_servers: [issuer], scopes_supported: supported, bearer_methods_supported: ['header'],
     }));
   app.get(servers, (req, res) =>
     res.set('Access-Control-Allow-Origin', '*').json({
       issuer, authorization_endpoint: issuer + '/oauth/authorize', token_endpoint: issuer + '/oauth/token',
       registration_endpoint: issuer + '/oauth/register', revocation_endpoint: issuer + '/oauth/revoke',
       token_endpoint_auth_methods_supported: ['none'], revocation_endpoint_auth_methods_supported: ['none'],
-      scopes_supported: [scope], response_types_supported: ['code'], grant_types_supported: grants,
+      scopes_supported: supported, response_types_supported: ['code'], grant_types_supported: grants,
       code_challenge_methods_supported: ['S256'],
     }));
 
@@ -127,14 +129,14 @@ export function installOAuth(app, multiUser = false) {
         !provider.clientsStore.getClient(q.client_id || '')?.redirect_uris.includes(q.redirect_uri) ||
         q.response_type !== 'code' || q.code_challenge_method !== 'S256' ||
         !/^[\w-]{43}$/.test(q.code_challenge) || q.resource !== resource ||
-        (q.scope !== undefined && q.scope !== scope)) {
+        (q.scope !== undefined && q.scope !== scope && !(multiUser && wantsWrite(q.scope)))) {
       return res.status(400).json({ error: 'invalid_request' });
     }
     for (const [key, value] of pending) if (value.until <= Date.now()) pending.delete(key);
     if (pending.size >= 500) return res.sendStatus(429);
     const nonce = random();
     pending.set(nonce, { q, until: Date.now() + 300000 });
-    res.send(consent(q.redirect_uri, nonce, multiUser));
+    res.send(consent(q.redirect_uri, nonce, multiUser, wantsWrite(q.scope)));
   });
   const sameOrigin = (req, res, next) => req.get('Origin') === issuer ? next() : res.sendStatus(403);
   app.post('/oauth/authorize', limit(10), sameOrigin, form, async (req, res) => {
@@ -152,11 +154,12 @@ export function installOAuth(app, multiUser = false) {
       if (!approved) {
         return res.status(403).send('Approval failed. Restart the connection to try again.');
       }
-      target.searchParams.set('code', provider.approve(q));
+      target.searchParams.set('code', provider.approve(q, wantsWrite(q.scope) ? approved : null));
     }
     res.redirect(303, target.href);
   });
 
+  const propose = multiUser && installCheckpoints(app, issuer, sameOrigin, form);
   app.get('/oauth/connections', requireAdmin, (req, res) => res.send(connections(provider.history(), activity.filter(event => Date.now() - event.time < 600000))));
   app.post('/oauth/connections', requireAdmin, sameOrigin, form, (req, res) => {
     if (typeof req.body?.id !== 'string') return res.sendStatus(400);
@@ -166,8 +169,12 @@ export function installOAuth(app, multiUser = false) {
 
   return (req, res, next) => {
     const token = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')?.[1];
-    if (token && ((config.auditReadToken && tokensMatch(token, config.auditReadToken)) ||
-      provider.accept(token))) return next();
+    if (token && config.auditReadToken && tokensMatch(token, config.auditReadToken)) return next();
+    const grant = token && provider.accept(token);
+    if (grant) {
+      if (propose && grant.checkpoint_admin) req.proposeCheckpoint = input => propose(grant, input);
+      return next();
+    }
     res.set({ 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'WWW-Authenticate',
       'Cache-Control': 'no-store' });
     res.set('WWW-Authenticate', `Bearer resource_metadata="${metadata}", scope="${scope}"`);

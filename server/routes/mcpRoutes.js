@@ -16,7 +16,7 @@ export const createMcpRouter = (
   const router = Router();
 
   router.post('/', tokenGuard, async (request, response) => {
-    const server = serverFactory();
+    const server = serverFactory({ proposeCheckpoint: request.proposeCheckpoint });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     try {
       await server.connect(transport);

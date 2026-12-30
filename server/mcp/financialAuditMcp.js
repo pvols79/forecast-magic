@@ -58,7 +58,13 @@ const queryFields = {
   limit: z.number().int().min(1).max(500).optional(),
 };
 
+const checkpointSchema = z.object({ accountKey: z.string().regex(/^plaid:\d+$/),
+      startDate: z.string().date(), included: z.array(z.tuple([z.string().regex(/^\d+$/), z.number().int().safe()])).min(1),
+      verifiedAt: z.string().datetime({ offset: true }), workingBalanceCents: z.number().int().safe(),
+      reason: z.string().trim().min(1).max(4000), confirmedReconciled: z.literal(true) });
+
 export const createFinancialAuditMcpServer = ({
+  proposeCheckpoint,
   service = new FinancialAuditService(),
   settings = new SettingsRepository(),
   reader = new LunchMoneyReadService(),
@@ -68,6 +74,17 @@ export const createFinancialAuditMcpServer = ({
     name: 'forecast-magic-financial-audit',
     version: '1.2.0',
   }, { instructions: Object.values(reconciliationGuidance).join('\n') });
+
+  if (proposeCheckpoint) server.registerTool('record_forecast_validation', {
+    title: 'Request verified balance approval',
+    description: 'After successful reconciliation, propose a local forecast opening before fund reservations. Include all LM transaction IDs with signed integer cents from startDate through the evidence day, including split children and outstanding commitments. Return the review URL to the user. Nothing is saved until the admin confirms in Forecast Magic. Read back with get_forecast_validation before claiming success.',
+    inputSchema: checkpointSchema.extend({
+      included: z.array(z.object({ id: z.string().regex(/^\d+$/), cents: z.number().int().safe() })).min(1),
+    }),
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false },
+  }, input => result(proposeCheckpoint({
+    ...input, included: input.included.map(({ id, cents }) => [id, cents]),
+  })));
 
   server.registerTool('get_forecast_validation', {
     description: 'Read the latest independently reconciled working-balance checkpoint. A baselineDay identifies a saved forecast baseline.',
@@ -244,10 +261,7 @@ export const createFinancialAuditWriteMcpServer = ({ lunchMoney = new LunchMoney
   });
   server.registerTool('record_forecast_validation', {
     description: 'Establish the forecast opening from a passed bank reconciliation before fund reservations. Include all LM [string ID, signed integer cents] pairs from startDate through the evidence day including individual split children and outstanding commitments. Exclude future dates. Server checks the live register.',
-    inputSchema: z.object({ accountKey: z.string().regex(/^plaid:\d+$/),
-      startDate: z.string().date(), included: z.array(z.tuple([z.string().regex(/^\d+$/), z.number().int().safe()])).min(1),
-      verifiedAt: z.string().datetime({ offset: true }), workingBalanceCents: z.number().int().safe(),
-      reason: z.string().trim().min(1).max(4000), confirmedReconciled: z.literal(true) }),
+    inputSchema: checkpointSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async input => result(await captureBaseline(input, lunchMoney)));
   server.registerTool('get_forecast_validation', {

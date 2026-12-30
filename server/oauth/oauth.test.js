@@ -77,7 +77,9 @@ it('supports MCP SDK discovery, registration, PKCE, tools and refresh replay rev
     Authorization: 'Bearer ' + tokens.access_token, Accept: 'application/json, text/event-stream',
     'Content-Type': 'application/json',
   }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }) });
-  expect(await result.text()).toContain('get_latest_financial_health');
+  const tools = await result.text();
+  expect(tools).toContain('get_latest_financial_health');
+  expect(tools).not.toContain('record_forecast_validation');
   expect((await api('/mcp/write', tokens.access_token)).status).toBeOneOf([401, 503]);
   expect((await api('/mcp', 'legacy')).status).toBe(405);
   expect(await connect()).toBe('AUTHORIZED');
@@ -168,7 +170,7 @@ it('keeps grants independent and enforces code, idle and absolute lifetimes', ()
   const idle = exchange(issue());
   provider.revokeToken(client, { token: first.access_token });
   expect(provider.accept(first.access_token)).toBe(false);
-  expect(provider.accept(second.access_token)).toBe(true);
+  expect(provider.accept(second.access_token)).toBeTruthy();
   let live = second;
   for (let i = 0; i < 4; i++) {
     time += 20 * day;
@@ -188,7 +190,7 @@ it('binds code and refresh exchanges to one public client and forbids scope esca
   expect((await post('/oauth/token', { ...exchange, client_id: info.client_id, client_secret: 'unused' })).status).toBe(400);
   await connect(code);
   const refresh = { grant_type: 'refresh_token', client_id: info.client_id, refresh_token: tokens.refresh_token };
-  for (const change of [{ client_id: other.client_id }, { scope: 'forecast:write' }, { resource: issuer + '/mcp/write' }]) {
+  for (const change of [{ client_id: other.client_id }, { scope: 'forecast:write' }, { scope: 'forecast:read forecast:write' }, { resource: issuer + '/mcp/write' }]) {
     expect((await post('/oauth/token', { ...refresh, ...change })).status).toBe(400);
   }
   expect((await api('/mcp', tokens.access_token)).status).toBe(405);

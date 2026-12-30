@@ -3,6 +3,9 @@ import { InvalidGrantError, InvalidClientMetadataError } from '@modelcontextprot
 import { getDatabase, withTransaction } from '../db/database.js';
 
 export const scope = 'forecast:read';
+export const writeScope = 'forecast:write';
+export const both = scope + ' ' + writeScope;
+export const wantsWrite = value => value === both || value === writeScope + ' ' + scope;
 export const random = () => randomBytes(32).toString('base64url');
 const hash = value => createHash('sha256').update(value).digest('hex');
 const day = 86400000;
@@ -22,7 +25,7 @@ export function registrationIssues(client, allowed) {
   else if (redirects.some(uri => !allowed(uri))) {
     issues.push('redirect URI outside OAUTH_REDIRECT_URIS');
   }
-  if (client.scope && client.scope !== scope) issues.push('unsupported scope');
+  if (client.scope && client.scope !== scope && !wantsWrite(client.scope)) issues.push('unsupported scope');
   if (client.grant_types?.some(g => !['authorization_code', 'refresh_token'].includes(g))) issues.push('unsupported grant_types');
   if (client.response_types?.some(t => t !== 'code')) issues.push('unsupported response_types');
   return issues;
@@ -53,10 +56,10 @@ export function createProvider(issuer, validRedirect, now = Date.now) {
     },
   };
 
-  function approve({ client_id, redirect_uri, code_challenge }) {
+  function approve({ client_id, redirect_uri, code_challenge }, admin = null) {
     const code = random();
-    db.prepare(`INSERT INTO oauth_grants (id, client, redirect, challenge, code_hash, created)
-      VALUES (?, ?, ?, ?, ?, ?)`).run(random(), client_id, redirect_uri, code_challenge, hash(code), now());
+    db.prepare(`INSERT INTO oauth_grants (id, client, redirect, challenge, code_hash, created, checkpoint_admin)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`).run(random(), client_id, redirect_uri, code_challenge, hash(code), now(), admin);
     return code;
   }
 
@@ -73,7 +76,7 @@ export function createProvider(issuer, validRedirect, now = Date.now) {
     const accessUntil = Math.min(issued + 1800000, end);
     db.prepare(`UPDATE oauth_grants SET access_hash=?, access_until=?, refresh_hash=?, refresh_until=?
       WHERE id=?`).run(hash(access), accessUntil, hash(refresh), Math.min(now() + 30 * day, end), grant.id);
-    return { token_type: 'Bearer', scope, access_token: access, refresh_token: refresh,
+    return { token_type: 'Bearer', scope: grant.checkpoint_admin ? both : scope, access_token: access, refresh_token: refresh,
       expires_in: Math.floor((accessUntil - issued) / 1000) };
   }
 
@@ -100,7 +103,7 @@ export function createProvider(issuer, validRedirect, now = Date.now) {
       return result || invalid();
     },
     exchangeRefreshToken(client, token, scopes, audience) {
-      if ((scopes && scopes.join(' ') !== scope) || (audience && audience.href !== resource)) invalid();
+      if (audience && audience.href !== resource) invalid();
       const digest = hash(token);
       const result = withTransaction(() => {
         const used = db.prepare(`SELECT id FROM oauth_used_refresh JOIN oauth_grants ON grant_id=id
@@ -110,6 +113,7 @@ export function createProvider(issuer, validRedirect, now = Date.now) {
         const grant = db.prepare('SELECT * FROM oauth_grants WHERE refresh_hash=? AND client=?')
           .get(digest, client.client_id);
         if (!grant || grant.revoked !== null || grant.refresh_until <= now() || !validRedirect(grant.redirect)) invalid();
+        if (scopes && (grant.checkpoint_admin ? !wantsWrite(scopes.join(' ')) : scopes.join(' ') !== scope)) invalid();
         db.prepare('INSERT INTO oauth_used_refresh VALUES (?, ?)').run(digest, grant.id);
         return rotate(grant);
       });
@@ -123,15 +127,15 @@ export function createProvider(issuer, validRedirect, now = Date.now) {
     },
     accept(token) {
       return withTransaction(() => {
-        const grant = db.prepare(`SELECT g.id, redirect FROM oauth_grants g JOIN oauth_clients c ON g.client=c.id
+        const grant = db.prepare(`SELECT g.id, checkpoint_admin, redirect FROM oauth_grants g JOIN oauth_clients c ON g.client=c.id
           WHERE access_hash=? AND access_until>? AND revoked IS NULL AND issuer=?`).get(hash(token), now(), issuer);
         if (!grant || !validRedirect(grant.redirect)) return false;
         db.prepare('UPDATE oauth_grants SET last_used=? WHERE id=?').run(now(), grant.id);
-        return true;
+        return grant;
       });
     },
     history() {
-      return db.prepare(`SELECT id, redirect, created, last_used, revoked, reason,
+      return db.prepare(`SELECT id, checkpoint_admin, redirect, created, last_used, revoked, reason,
         COALESCE(refresh_until, created+60000) AS expires FROM oauth_grants ORDER BY created DESC`).all();
     },
   };

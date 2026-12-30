@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { once } from 'node:events';
 import { TOTP } from 'otpauth';
@@ -131,4 +132,72 @@ it('requires fresh owner MFA for OAuth even when a member presents valid credent
   expect((await approve('owner', owner.codes[1])).status).toBe(303);
   getDatabase().exec('UPDATE fm_sessions SET seen=0');
   expect((await get('/security', owner.cookie)).status).toBe(303);
+});
+
+it('requires a scoped grant and a separate owner confirmation for each MCP checkpoint', async () => {
+  const owner = await activate('owner', invite('owner', 'admin'));
+  const member = await activate('member', invite('member', 'household'));
+  const scope = 'forecast:read forecast:write';
+  const client = await (await fetch(base + '/oauth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scope, redirect_uris: [callback], token_endpoint_auth_method: 'none' }) })).json();
+  const verifier = 'a'.repeat(48);
+  const query = new URLSearchParams({ client_id: client.client_id, scope, redirect_uri: callback,
+    response_type: 'code', code_challenge_method: 'S256', resource: origin + '/mcp',
+    code_challenge: createHash('sha256').update(verifier).digest('base64url') });
+  const html = await (await get('/oauth/authorize?' + query)).text();
+  expect(html).toContain('checkpoint requests');
+  const nonce = html.match(/name="nonce" value="([^"]+)"/)[1];
+  const approved = await post('/oauth/authorize', { name: 'owner', password, code: owner.codes[1], nonce, decision: 'allow' });
+  const code = new URL(approved.headers.get('location')).searchParams.get('code');
+  const initial = await (await post('/oauth/token', { client_id: client.client_id, grant_type: 'authorization_code',
+    code, code_verifier: verifier, redirect_uri: callback })).json();
+  expect(initial.scope).toBe(scope);
+  const token = await (await post('/oauth/token', { client_id: client.client_id,
+    grant_type: 'refresh_token', refresh_token: initial.refresh_token })).json();
+  expect(token.scope).toBe(scope);
+  const rpc = async (method, params) => {
+    const response = await fetch(base + '/mcp', { method: 'POST', headers: {
+      'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
+      Authorization: 'Bearer ' + token.access_token },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) });
+    return JSON.parse((await response.text()).match(/data: (.*)/)[1]).result;
+  };
+  const tools = (await rpc('tools/list')).tools.map(t => t.name);
+  expect(tools).toContain('record_forecast_validation');
+  expect(tools).not.toContain('record_verified_clearance');
+  const accountKey = 'plaid:1';
+  const startDate = '2025-03-01';
+  const propose = async () => {
+    const result = await rpc('tools/call', { name: 'record_forecast_validation', arguments: {
+      accountKey, startDate, verifiedAt: '2025-03-02T12:00:00Z', workingBalanceCents: 12345,
+      included: [{ id: '7', cents: -100 }], confirmedReconciled: true, reason: '<script>untrusted</script>' } });
+    expect(result.structuredContent.result.saved).toBe(false);
+    return new URL(result.structuredContent.result.reviewUrl).pathname;
+  };
+  const path = await propose();
+  const save = { decision: 'save' };
+  expect((await post(path, save)).status).toBe(401);
+  expect((await post(path, save, member.cookie)).status).toBe(403);
+  expect((await post(path, save, owner.cookie, 'https://other.example')).status).toBe(403);
+  const review = await (await get(path, owner.cookie)).text();
+  expect(review).toContain('123.45');
+  expect(review).toContain('&lt;script&gt;');
+  const db = getDatabase();
+  const history = () => db.prepare('SELECT approved_by,oauth_grant_id FROM forecast_validations').all();
+  expect(history()).toHaveLength(0);
+  const lm = vi.spyOn(LunchMoneyService.prototype, 'getTransactions').mockResolvedValue([]);
+  expect((await post(await propose(), save, owner.cookie)).status).toBe(409);
+  expect(history()).toHaveLength(0);
+  lm.mockResolvedValue([{ accountKey, date: startDate, transactionId: 7, amount: -1 }]);
+  expect((await post(path, save, owner.cookie)).status).toBe(200);
+  expect((await post(path, save, owner.cookie)).status).toBe(410);
+  expect(history()).toEqual([{ approved_by: 'owner', oauth_grant_id: expect.any(String) }]);
+  expect(await (await get('/security', owner.cookie)).text()).toContain('Approved OAuth checkpoint');
+  const cancelled = await propose();
+  expect((await post(cancelled, { decision: 'cancel' }, owner.cookie)).status).toBe(200);
+  expect((await post(cancelled, save, owner.cookie)).status).toBe(410);
+  const last = await propose();
+  await post('/oauth/connections', { id: 'all' }, owner.cookie);
+  expect((await post(last, save, owner.cookie)).status).toBe(410);
 });

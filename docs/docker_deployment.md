@@ -267,5 +267,5 @@ This boundary keeps the same application package usable on a laptop, a simple Do
 
 ### Optional OAuth
 
-Follow the [read-only MCP OAuth deployment and rollback guide](oauth.md) before setting
+Follow the [MCP OAuth deployment and rollback guide](oauth.md) before setting
 `OAUTH_ISSUER`. Leave it empty for the existing bearer-key configuration.
