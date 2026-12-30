@@ -201,7 +201,7 @@ Authorization: Bearer <REPORTING_API_TOKEN>
 
 Do not place the Lunch Money API key in n8n. The separate reporting token limits automation access to the read-only reporting contract.
 
-n8n can upload Capital One and original email-alert evidence with `AUDIT_INGEST_TOKEN`. Read-only audit retrieval and audit execution use `AUDIT_READ_TOKEN`. Keep these credentials separate: a reporting consumer does not automatically receive financial-audit access, and a conversational MCP client should receive only the read token.
+Disable n8n workflows that upload evidence or start new audit runs before deploying. Historical reads remain available. Keep legacy clearance credentials separate from reporting tokens.
 
 The MCP endpoint is available through the same reverse proxy at:
 
@@ -209,7 +209,7 @@ The MCP endpoint is available through the same reverse proxy at:
 https://forecast-magic.example.com/mcp
 ```
 
-It uses Streamable HTTP and requires `Authorization: Bearer <AUDIT_READ_TOKEN>`. No additional container port or NGINX location is required when the existing root proxy forwards all paths to Forecast Magic. See [Financial Health Audit](financial_audit.md) before exposing this endpoint outside a private network.
+It uses Streamable HTTP with [scoped OAuth](oauth.md) or a static read key. No additional container port or NGINX location is required when the existing root proxy forwards all paths to Forecast Magic. See [Financial Health Audit](financial_audit.md) before exposing this endpoint outside a private network.
 
 Ad hoc PDF generation uses the pure-JavaScript PDFKit dependency included by `npm ci`. It requires no Chromium package, additional volume, temporary report directory, NGINX location, or certificate change. The existing reverse-proxy timeout and response-size defaults are sufficient for normal personal-finance reports.
 

@@ -44,7 +44,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - npm
 - A Lunch Money API key
 
-Reconciliation takes place in the dedicated chat. Its authenticated write connection can call `record_forecast_validation` after an explicitly authorized completed reconciliation. The forecast starts at that working balance and applies subsequent LM activity automatically. See [baseline rules](docs/reconciliation_workflow.md). The former in-app evidence-upload workflow is retired; stored evidence remains preserved.
+Reconcile in ChatGPT using live LM queries and the [owner-confirmed checkpoint workflow](docs/oauth.md). Historical evidence remains stored. The owner reviews every proposed baseline before it affects forecasts.
 
 ## Install
 

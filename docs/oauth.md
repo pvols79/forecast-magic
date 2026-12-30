@@ -4,7 +4,7 @@
 For an internet-facing dashboard, first enable [multi-user access](public-access.md). In that mode OAuth approval requires the owner username, password and a fresh second factor. The legacy ADMIN_PASSWORD is ignored.
 OAuth lets an app read financial data after the administrator approves a connection.
 Each approval creates an independent grant. The default scope, `forecast:read`, covers
-the read tools on /mcp, including transaction detail and audit execution. Review the
+the read tools on /mcp, including transaction detail and historical audit reads. Review the
 tool list before enabling it. OAuth gives no access to REST, browser administration
 or `/mcp/write`. Static keys remain valid and have a separate lifecycle.
 
