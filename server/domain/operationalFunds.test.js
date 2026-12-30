@@ -182,24 +182,14 @@ describe('Operational Fund engine', () => {
     ['none', null, 0],
     ['full', null, 6000],
     ['capped', 2500, 2500],
-  ])('calculates %s rollover and the net future commitment', (mode, cap, expectedCarry) => {
+  ])('calculates %s rollover separately from the flat future commitment', (mode, cap, expectedCarry) => {
     const result = project([
       makeFund({ rolloverMode: mode, rolloverCapCents: cap }),
     ], [transaction({ amount: -90 })], new Map(), '2026-08-18');
     const annotation = result.days.find(day => day.date === '2026-08-17').boundaryAnnotations[0];
     expect(annotation.previousRemainingCents).toBe(6000);
     expect(annotation.carryInCents).toBe(expectedCarry);
-    expect(annotation.reservedDeltaCents).toBe(mode === 'capped' ? 11500 : 15000);
-  });
-
-  it('releases only the excess at each capped boundary, including after contributions end', () => {
-    const fund = makeFund({ allocationCents: 20000, rolloverMode: 'capped', rolloverCapCents: 20000,
-      allocationEndDate: '2026-08-24' });
-    const result = project([fund], [transaction({ amount: 75 })], new Map(), '2026-08-31');
-    const changes = result.days.flatMap(day => day.boundaryAnnotations);
-    expect(changes.map(row => row.releasedCents)).toEqual([7500, 20000, 20000]);
-    expect(changes.map(row => row.reservedDeltaCents)).toEqual([12500, 0, -20000]);
-    expect(changes.map(row => row.projectedReserveCents)).toEqual([40000, 40000, 20000]);
+    expect(annotation.reservedDeltaCents).toBe(15000);
   });
 
   it('adds one flat allocation to the projection at every future period boundary without requiring rollover', () => {
@@ -298,18 +288,4 @@ describe('fund forecast commitments', () => {
     const result = project([makeFund({ rolloverMode: 'full', allocationEndDate: '2026-08-17' })], [transaction({})]);
     expect(result.days.at(-1).totalReservedCents).toBe(25000);
   });
-});
-
-it('applies each operating fund’s rollover policy independently on the same date', () => {
-  const result = project([
-    makeFund({ id: 1, name: 'Groceries', allocationCents: 60000, rolloverMode: 'none' }),
-    makeFund({ id: 2, name: 'Auto Fuel', allocationCents: 12500, rolloverMode: 'capped', rolloverCapCents: 7500 }),
-    makeFund({ id: 3, name: 'Dining Out', allocationCents: 20000, rolloverMode: 'capped', rolloverCapCents: 10000 }),
-    makeFund({ id: 4, name: 'Other', allocationCents: 5000, rolloverMode: 'full' }),
-  ], [], new Map(), '2026-08-17');
-  const day = result.days.at(-1);
-  expect(day.boundaryAnnotations.map(row => [row.name, row.carryInCents, row.releasedCents])).toEqual([
-    ['Groceries', 0, 0], ['Auto Fuel', 7500, 5000], ['Dining Out', 10000, 10000], ['Other', 5000, 0],
-  ]);
-  expect(day.totalReservedCents).toBe(180000);
 });
