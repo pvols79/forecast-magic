@@ -8,6 +8,26 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const day = 86400000;
 const invalid = () => { throw new InvalidGrantError('Invalid or expired grant'); };
 
+// Only fixed labels may reach the admin activity feed.
+export function registrationIssues(client, allowed) {
+  const issues = [];
+  const method = client.token_endpoint_auth_method;
+  if (method !== 'none') {
+    const label = ['client_secret_basic', 'client_secret_post'].includes(method)
+      ? method : method === undefined ? 'omitted' : 'unsupported';
+    issues.push('token_endpoint_auth_method ' + label + ' (requires none)');
+  }
+  const redirects = client.redirect_uris;
+  if (!redirects.length || redirects.length > 10) issues.push('invalid redirect count');
+  else if (redirects.some(uri => !allowed.includes(uri))) {
+    issues.push('redirect URI outside OAUTH_REDIRECT_URIS');
+  }
+  if (client.scope && client.scope !== scope) issues.push('unsupported scope');
+  if (client.grant_types?.some(g => !['authorization_code', 'refresh_token'].includes(g))) issues.push('unsupported grant_types');
+  if (client.response_types?.some(t => t !== 'code')) issues.push('unsupported response_types');
+  return issues;
+}
+
 export function createProvider(issuer, allowed, now = Date.now) {
   const db = getDatabase();
   const resource = issuer + '/mcp';
@@ -15,10 +35,7 @@ export function createProvider(issuer, allowed, now = Date.now) {
   const clientsStore = {
     registerClient(client) {
       const redirects = client.redirect_uris;
-      if (client.token_endpoint_auth_method !== 'none' || !redirects.length || redirects.length > 10 ||
-          !redirects.every(validRedirect) || (client.scope && client.scope !== scope) ||
-          client.grant_types?.some(g => !['authorization_code', 'refresh_token'].includes(g)) ||
-          client.response_types?.some(t => t !== 'code')) {
+      if (registrationIssues(client, allowed).length) {
         throw new InvalidClientMetadataError('Use a permitted redirect, public client and read scope');
       }
       withTransaction(() => {

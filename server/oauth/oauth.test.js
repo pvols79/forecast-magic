@@ -229,7 +229,22 @@ it('shows only safe discovery details to authenticated admins', async () => {
   const login = await fetchFn('/api/auth/login', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ password }) });
   const Cookie = login.headers.get('set-cookie').split(';')[0];
+  for (const body of [
+    { redirect_uris: [callback + '?private-value'], token_endpoint_auth_method: 'client_secret_post',
+      scope: 'private-value', grant_types: ['private-value'], response_types: ['private-value'] },
+    { redirect_uris: [callback] },
+    { redirect_uris: 'private-value' },
+  ]) {
+    const response = await fetchFn('/oauth/register', { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    expect(response.status).toBe(400);
+  }
   const history = await (await fetchFn('/oauth/connections', { headers: { Cookie } })).text();
   expect(history).toContain('200 GET /.well-known/oauth-authorization-server/mcp');
+  for (const label of ['client_secret_post', 'redirect URI outside OAUTH_REDIRECT_URIS',
+    'unsupported scope', 'unsupported grant_types', 'unsupported response_types',
+    'token_endpoint_auth_method omitted', 'invalid JSON or client metadata format']) {
+    expect(history).toContain(label);
+  }
   expect(history).not.toContain('private-value');
 });

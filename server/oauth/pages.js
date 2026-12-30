@@ -34,7 +34,7 @@ export const connections = (rows, activity) => page('Connected Applications', `
 <section><h2>Recent OAuth requests</h2>
 <small>Last 10 minutes, newest first. Includes all clients and unauthenticated MCP probes.
 <a href="/oauth/connections">Refresh</a></small>
-<p>${activity.map(event => `<small>${date(event.time)} · ${event.status} ${event.method} ${event.path}</small>`).join('<br>') ||
+<p>${activity.map(event => `<small>${date(event.time)} · ${event.status} ${event.method} ${event.path}${event.reason ? ' · ' + escape(event.reason) : ''}</small>`).join('<br>') ||
     'No recent requests.'}</p></section>
 <p>OAuth access is read-only. Revoking a connection immediately invalidates its tokens.
 Static API keys are managed separately.</p>

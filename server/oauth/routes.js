@@ -6,7 +6,8 @@ import { tokenHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/tok
 import { revocationHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/revoke.js';
 import { requireAdmin, tokensMatch } from '../auth.js';
 import { config } from '../config.js';
-import { createProvider, random, scope } from './provider.js';
+import { OAuthClientMetadataSchema } from '@modelcontextprotocol/sdk/shared/auth.js';
+import { createProvider, random, registrationIssues, scope } from './provider.js';
 import { connections, consent } from './pages.js';
 
 export function installOAuth(app, multiUser = false) {
@@ -38,7 +39,14 @@ export function installOAuth(app, multiUser = false) {
     if (path && ['OPTIONS', 'HEAD', 'GET', 'POST'].includes(method)) {
       res.once('finish', () => {
         if (path === '/mcp' && method !== 'OPTIONS' && res.statusCode !== 401) return;
-        activity.unshift({ time: Date.now(), method, path, status: res.statusCode });
+        let reason;
+        if (path === '/oauth/register' && method === 'POST' && res.statusCode === 400) {
+          const parsed = OAuthClientMetadataSchema.safeParse(req.body);
+          reason = parsed.success
+            ? registrationIssues(parsed.data, redirects).join(', ') || 'registration request rejected'
+            : 'invalid JSON or client metadata format';
+        }
+        activity.unshift({ time: Date.now(), method, path, status: res.statusCode, reason });
         activity.length = Math.min(activity.length, 20);
       });
     }
