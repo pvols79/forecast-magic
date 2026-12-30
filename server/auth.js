@@ -51,7 +51,7 @@ export const createRequireBearerToken = (
   expectedToken,
   { configurationName = 'API', allowAdmin = false } = {}
 ) => (request, response, next) => {
-  if (allowAdmin && config.adminPassword && request.isAdmin) return next();
+  if (allowAdmin && (request.user || config.adminPassword) && request.isAdmin) return next();
   if (!expectedToken) {
     return response.status(503).json({ error: `${configurationName} access is not configured.` });
   }

@@ -1,3 +1,4 @@
+import { authenticate } from '../security/accounts.js';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { clientRegistrationHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/register.js';
@@ -8,11 +9,11 @@ import { config } from '../config.js';
 import { createProvider, random, scope } from './provider.js';
 import { connections, consent } from './pages.js';
 
-export function installOAuth(app) {
+export function installOAuth(app, multiUser = false) {
   const issuer = process.env.OAUTH_ISSUER;
   if (!issuer) return;
   const redirects = (process.env.OAUTH_REDIRECT_URIS || '').split(',').map(s => s.trim());
-  if (!config.adminPassword.trim() || config.adminPassword === 'change-this-password' ||
+  if ((!multiUser && (!config.adminPassword.trim() || config.adminPassword === 'change-this-password')) ||
       !process.env.SESSION_SECRET || config.sessionSecret.trim().length < 32 || config.sessionSecret === 'replace-with-a-long-random-value' ||
       new URL(issuer).origin !== issuer || !issuer.startsWith('https://') ||
       redirects.some(uri => !uri.startsWith('https://') || new URL(uri).username ||
@@ -104,10 +105,10 @@ export function installOAuth(app) {
     if (pending.size >= 500) return res.sendStatus(429);
     const nonce = random();
     pending.set(nonce, { q, until: Date.now() + 300000 });
-    res.send(consent(q.redirect_uri, nonce));
+    res.send(consent(q.redirect_uri, nonce, multiUser));
   });
   const sameOrigin = (req, res, next) => req.get('Origin') === issuer ? next() : res.sendStatus(403);
-  app.post('/oauth/authorize', limit(10), sameOrigin, form, (req, res) => {
+  app.post('/oauth/authorize', limit(10), sameOrigin, form, async (req, res) => {
     const { nonce, decision, password } = req.body || {};
     const item = pending.get(nonce);
     pending.delete(nonce);
@@ -117,7 +118,9 @@ export function installOAuth(app) {
     if (q.state !== undefined) target.searchParams.set('state', q.state);
     if (decision === 'deny') target.searchParams.set('error', 'access_denied');
     else {
-      if (decision !== 'allow' || typeof password !== 'string' || !tokensMatch(password, config.adminPassword)) {
+      const approved = decision === 'allow' && (multiUser ? await authenticate(req.body, true) :
+        typeof password === 'string' && tokensMatch(password, config.adminPassword));
+      if (!approved) {
         return res.status(403).send('Approval failed. Restart the connection to try again.');
       }
       target.searchParams.set('code', provider.approve(q));

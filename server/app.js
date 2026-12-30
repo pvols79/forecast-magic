@@ -1,3 +1,4 @@
+import { installSecurity } from './security/routes.js';
 import { installOAuth } from './oauth/routes.js';
 import path from 'node:path';
 import express from 'express';
@@ -21,8 +22,9 @@ export const createApp = () => {
   const financialAuditService = new FinancialAuditService();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '100kb' }));
-  app.use(attachAdminStatus);
-  const readGuard = installOAuth(app);
+  const multiUser = installSecurity(app);
+  if (!multiUser) app.use(attachAdminStatus);
+  const readGuard = installOAuth(app, multiUser);
 
   app.get('/api/health', (request, response) => response.json({ status: 'ok' }));
   app.use('/api/admin-workflow', createAdminWorkflowRouter());
@@ -46,6 +48,7 @@ export const createApp = () => {
   app.use((error, request, response, next) => {
     if (response.headersSent) return next(error);
     const status = error.status || error.response?.status || (error.code === 'CATEGORY_CONFLICT' ? 409 : 500);
+    if (multiUser && !request.isAdmin) return response.status(status).json({ error: 'Request failed.' });
     const message = error.response?.data?.message || error.message || 'Unexpected server error.';
     return response.status(status).json({ error: message, conflict: error.conflict });
   });

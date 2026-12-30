@@ -1,5 +1,7 @@
 # Native OAuth for Forecast Magic
 
+
+For an internet-facing dashboard, first enable [multi-user access](public-access.md). In that mode OAuth approval requires the owner username, password and a fresh second factor. The legacy ADMIN_PASSWORD is ignored.
 OAuth lets an app read financial data after the administrator approves a connection.
 Each approval creates an independent grant. The sole scope, `forecast:read`, covers
 **every tool on /mcp**, including transaction detail and audit execution. Review the

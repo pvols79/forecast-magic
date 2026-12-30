@@ -1,0 +1,134 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { once } from 'node:events';
+import { TOTP } from 'otpauth';
+import { config } from '../config.js';
+import { configureDatabase, closeDatabase, getDatabase } from '../db/database.js';
+import { runMigrations } from '../db/migrate.js';
+import { createApp } from '../app.js';
+import { invite, session } from './accounts.js';
+import { LunchMoneyService } from '../services/lunchMoneyService.js';
+import { OperationalFundService } from '../services/operationalFundService.js';
+
+const origin = 'https://finance.example';
+const callback = 'https://client.example/return';
+const password = 'test-only long unique passphrase';
+let server, base;
+const get = (path, Cookie = '') => fetch(base + path, { headers: { Cookie }, redirect: 'manual' });
+const post = (path, data, Cookie = '', Origin = origin) => fetch(base + path, {
+  method: 'POST', body: new URLSearchParams(data), headers: { Cookie, Origin }, redirect: 'manual',
+});
+const original = { ...config };
+beforeEach(async () => {
+  configureDatabase(':memory:');
+  runMigrations();
+  vi.stubEnv('FM_PUBLIC_ORIGIN', origin);
+  vi.stubEnv('OAUTH_ISSUER', origin);
+  vi.stubEnv('OAUTH_REDIRECT_URIS', callback);
+  vi.stubEnv('SESSION_SECRET', 's'.repeat(40));
+  Object.assign(config, { sessionSecret: process.env.SESSION_SECRET, adminPassword: '' });
+  server = createApp().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  base = 'http://127.0.0.1:' + server.address().port;
+});
+afterEach(() => {
+  server.close();
+  closeDatabase();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  Object.assign(config, original);
+});
+
+async function activate(name, invitation) {
+  const html = await (await post('/enroll', { invitation })).text();
+  const secret = html.match(/<code>([^<]+)</)[1];
+  const factor = html.match(/name="factor" value="([^"]+)"/)[1];
+  const totp = new TOTP({ secret });
+  const code = totp.generate();
+  const result = await post('/activate', { invitation, password, factor, code });
+  const codes = (await result.text()).match(/[a-f0-9]{24}/g);
+  expect(codes).toHaveLength(8);
+  const signIn = await post('/signin', { name, password, code: codes[0] });
+  expect(signIn.status).toBe(303);
+  expect(signIn.headers.get('set-cookie')).toContain('Secure');
+  return { cookie: signIn.headers.get('set-cookie').split(';')[0], codes, code, totp };
+}
+
+it('requires enrollment, rejects legacy login and protects household data and reports', async () => {
+  expect((await get('/')).headers.get('location')).toBe('/signin');
+  expect((await get('/api/health')).status).toBe(200);
+  expect((await get('/.well-known/oauth-authorization-server')).status).toBe(200);
+  for (const path of ['/api/settings','/api/reporting/daily-highlight.pdf?view=household','/api/lunch-money/manual-accounts']) {
+    expect((await get(path)).status).toBe(401);
+  }
+  expect((await post('/api/auth/login', { password })).status).toBe(401);
+  const invitation = invite('owner', 'admin');
+  const { cookie, codes, code } = await activate('owner', invitation);
+  expect((await post('/enroll', { invitation })).status).toBe(403);
+  for (const token of [code, codes[0]]) expect((await post('/signin', { name: 'owner', password, code: token })).status).toBe(401);
+  expect((await get('/api/auth/status', cookie)).status).toBe(200);
+  expect((await post('/security/invite', { name: 'alice' }, cookie, 'https://evil.example')).status).toBe(403);
+  expect((await post('/signout', { all: 'yes' }, cookie)).status).toBe(303);
+  expect((await get('/api/settings', cookie)).status).toBe(401);
+  vi.stubEnv('FM_PUBLIC_ORIGIN', '');
+  expect(() => createApp()).toThrow('Enrolled accounts');
+});
+
+it('uses all reserves for the model while sharing only available amounts and visible funds', async () => {
+  const owner = await activate('owner', invite('owner', 'admin'));
+  const response = await post('/security/invite', { name: 'alice', role: 'admin' }, owner.cookie);
+  const invitation = (await response.text()).match(/<code>([^<]+)</)[1];
+  const { cookie } = await activate('alice', invitation);
+  expect(session(cookie.split('=')[1]).role).toBe('household');
+  const manual = { key: 'manual:1', name: 'Cash', balance: 1000 };
+  const plaid = { key: 'plaid:2', name: 'Checking', balance: 1000 };
+  const lm = LunchMoneyService.prototype;
+  vi.spyOn(lm, 'getManualAccounts').mockResolvedValue([manual]);
+  vi.spyOn(lm, 'getPlaidAccounts').mockResolvedValue([plaid]);
+  vi.spyOn(lm, 'getForecastLedger').mockImplementation(async (key, start, end, date) => ({
+    account: key === manual.key ? manual : plaid, transactions: [], validation: { note: 'PRIVATE' }, date,
+  }));
+  vi.spyOn(lm, 'getRecurringData').mockResolvedValue({ events: [] });
+  const funds = vi.spyOn(OperationalFundService.prototype, 'getProjection').mockImplementation(async (key, date) => ({
+    currentFunds: [
+      { name: 'Fuel', householdVisible: true, remainingCents: 5000, transactions: [{ description: 'PRIVATE' }] },
+      { name: 'PRIVATE savings', householdVisible: false, remainingCents: 7000 },
+      { name: 'PRIVATE reserve', householdVisible: true, fundType: 'reserved', remainingCents: 13000 },
+    ], days: [{ date, totalReservedCents: 25000, funds: [], boundaryAnnotations: [] }],
+  }));
+  for (const key of [manual.key, plaid.key]) {
+    const html = await (await get('/household?account=' + key, cookie)).text();
+    for (const label of ['Cash', 'Checking', 'Fuel', '$750.00', '$50.00']) expect(html).toContain(label);
+    expect(html).not.toMatch(/PRIVATE|\$250\.00|\$130\.00/);
+    expect(funds).toHaveBeenLastCalledWith(key, expect.any(String), expect.any(String), { persist: false });
+  }
+  for (const path of ['/api/funds/projection?view=admin','/api/funds','/api/lunch-money/forecast-ledger',
+    '/api/reporting/daily-highlight.pdf?view=household','/api/analytics/overview','/api/settings']) {
+    expect((await get(path, cookie)).status).toBe(403);
+  }
+  for (const path of ['/api/funds', '/api/funds/1/archive', '/security/invite']) {
+    expect((await post(path, {}, cookie)).status).toBe(403);
+  }
+  expect((await get('/oauth/connections', cookie)).status).toBe(401);
+  await post('/security/member', { name: 'alice', action: 'disable' }, owner.cookie);
+  expect((await get('/household', cookie)).headers.get('location')).toBe('/signin');
+});
+
+it('requires fresh owner MFA for OAuth even when a member presents valid credentials', async () => {
+  const owner = await activate('owner', invite('owner', 'admin'));
+  const member = await activate('alice', invite('alice', 'household'));
+  const client = await (await fetch(base + '/oauth/register', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ redirect_uris: [callback], token_endpoint_auth_method: 'none' }) })).json();
+  const query = new URLSearchParams({ client_id: client.client_id, redirect_uri: callback,
+    response_type: 'code', code_challenge_method: 'S256', code_challenge: 'a'.repeat(43), resource: origin + '/mcp' });
+  const approve = async (name, code) => {
+    const html = await (await get('/oauth/authorize?' + query)).text();
+    const nonce = html.match(/name="nonce" value="([^"]+)"/)[1];
+    return post('/oauth/authorize', { name, password, code, nonce, decision: 'allow' });
+  };
+  expect((await approve('alice', member.codes[1])).status).toBe(403);
+  expect((await approve('owner', '')).status).toBe(403);
+  expect((await approve('owner', owner.codes[1])).status).toBe(303);
+  getDatabase().exec('UPDATE fm_sessions SET seen=0');
+  expect((await get('/security', owner.cookie)).status).toBe(303);
+});

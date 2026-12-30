@@ -187,6 +187,7 @@ function App() {
 
   const handleLogout = async () => {
     await logoutAdmin();
+    if (authStatus.multiUser) return window.location.replace('/signin');
     setAuthStatus(await getAuthStatus());
     setIsAdminView(false);
     setActivePage('forecast');
@@ -269,11 +270,12 @@ function App() {
                 view={isAdminView && authStatus?.isAdmin ? 'admin' : 'household'}
               />
             )}
+            {authStatus?.multiUser && <Button as="a" href="/security" size="sm">Security</Button>}
             <ViewModeControl
               authStatus={authStatus}
               isAdminView={isAdminView}
               onAdminView={() => setIsAdminView(true)}
-              onHouseholdView={() => { setIsAdminView(false); setActivePage('forecast'); }}
+              onHouseholdView={() => { if (authStatus.multiUser) return window.location.assign('/household'); setIsAdminView(false); setActivePage('forecast'); }}
               onLogin={handleLogin}
               onLogout={handleLogout}
             />
