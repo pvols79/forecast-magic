@@ -14,6 +14,7 @@ import NegativeBalanceAlerts from './components/NegativeBalanceAlerts';
 import LegalNotice from './components/LegalNotice';
 import AdminMetrics from './components/AdminMetrics';
 import HouseholdFundSummaries from './components/HouseholdFundSummaries';
+import SettingsMenu from './components/SettingsMenu';
 import ViewModeControl from './components/ViewModeControl';
 import BrandMark from './components/BrandMark';
 import OperationalFundsManager from './components/operational-funds/OperationalFundsManager';
@@ -270,7 +271,7 @@ function App() {
                 view={isAdminView && authStatus?.isAdmin ? 'admin' : 'household'}
               />
             )}
-            {authStatus?.multiUser && <Button as="a" href="/security" size="sm">Security</Button>}
+            <SettingsMenu authStatus={authStatus} isAdminView={isAdminView} />
             <ViewModeControl
               authStatus={authStatus}
               isAdminView={isAdminView}
@@ -327,7 +328,6 @@ function App() {
               <Button colorScheme={activePage === 'forecast' ? 'blue' : 'gray'} variant={activePage === 'forecast' ? 'solid' : 'ghost'} onClick={() => setActivePage('forecast')}>Forecast</Button>
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'detail' ? 'blue' : 'gray'} variant={activePage === 'detail' ? 'solid' : 'ghost'} onClick={() => setActivePage('detail')}>Forecast Detail</Button>}
               <Button colorScheme={activePage === 'funds' ? 'blue' : 'gray'} variant={activePage === 'funds' ? 'solid' : 'ghost'} onClick={() => setActivePage('funds')}>Funds</Button>
-              {isAdminView && authStatus?.isAdmin && authStatus.oauthEnabled && <Button as="a" href="/oauth/connections" variant="ghost">Connected Applications</Button>}
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'workflow' ? 'blue' : 'gray'} variant={activePage === 'workflow' ? 'solid' : 'ghost'} onClick={() => setActivePage('workflow')}>Admin Workflow</Button>}
             </HStack>}
             {selectedAccount && ['forecast', 'detail'].includes(activePage) && !loading && <ForecastConfidence onRefresh={handleGenerateProjection} key={selectedAccountId} account={selectedAccount} projection={projection?.forecastDetail} error={error} />}

@@ -1,4 +1,4 @@
-import { balanceWalkthrough, dailyMovement, periodOpening } from '../forecastDetail';
+import { balanceWalkthrough, dailyMovement, periodOpening, recurringWarnings } from '../forecastDetail';
 import {
   Badge, Box, Heading, HStack, Table, Tbody, Td, Text, Th, Thead, Tr, VStack, useColorModeValue,
 } from '@chakra-ui/react';
@@ -41,9 +41,7 @@ const ForecastDetail = ({ projection, account }) => {
   const visibleEvents = events.filter(event => event.modelTreatment !== 'outside-horizon');
   const lmEvents = visibleEvents.filter(event => event.type !== 'recurring-projected');
   const recurringEvents = visibleEvents.filter(event => event.type === 'recurring-projected');
-  const unlinked = lmEvents.filter(e => e.lunchMoneySource === 'manual' && e.recurringId == null &&
-    e.modelTreatment === 'projected' && e.date > opening.date && recurringEvents.some(r =>
-      r.modelTreatment === 'projected' && r.date === e.date && Math.sign(r.amount) === Math.sign(e.amount)));
+  const warnings = recurringWarnings(lmEvents, recurringEvents, opening.date);
   const fundRoots = projection.operationalFunds || [];
   const funds = fundRoots.flatMap(root => [{ ...root, displayName: root.name }, ...(root.children || []).map(child => ({ ...child, displayName: `${root.name} → ${child.name}` }))]);
   const allocations = projection.dailyBalances.flatMap(day => (day.operationalFundAnnotations || []).map(row => ({ ...row, date: day.date })));
@@ -115,9 +113,13 @@ const ForecastDetail = ({ projection, account }) => {
       </Section>
       <Section title={`Lunch Money transactions · ${lmEvents.length} records, including future-dated`}>
         <Text fontSize="sm" color="gray.500" mt={2}>The model applies outstanding activity once. Audit annotations do not change these amounts. The amount column shows the full transaction. Today’s impact shows only the change applied to the starting balance.</Text>
-        {unlinked.map(e => <Text key={e.transactionId} fontSize="sm" fontWeight="semibold">
-          {e.date} · {e.description} (LM #{e.transactionId}) has no recurring link. A recurring {e.amount > 0 ? 'deposit' : 'payment'} is also projected that day. Both count. Check whether they are separate.
-        </Text>)}
+        {warnings.map(({ entry, candidate }) => <Box key={entry.transactionId} my={2} px={3} py={2}
+          borderLeftWidth="3px" borderColor="orange.400" fontSize="sm">
+          <Text fontWeight="semibold">Possible duplicate · {entry.date}</Text>
+          <Text>Manual · {entry.description} · {signed(entry.amount)} (LM #{entry.transactionId})</Text>
+          <Text>Recurring · {candidate.description} · {signed(candidate.amount)} (#{candidate.recurringId})</Text>
+          <Text>Both count. Check whether these are separate transactions.</Text>
+        </Box>)}
         <ReportTable headers={['Activity / source', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(lmEvents)} />
       </Section>
       <Section title={`Recurring forecasts · ${recurringEvents.length} supplied missing occurrences`}>
