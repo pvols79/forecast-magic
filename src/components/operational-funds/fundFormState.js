@@ -32,3 +32,18 @@ export const toggleSinkingAutoAllocation = (current, enabled) => ({
     : 'all-time',
   rolloverMode: enabled ? 'full' : 'none',
 });
+
+// Display an older carry-only ceiling as a total without rewriting untouched policies.
+export const fundMaximum = fund => {
+  if (fund.rolloverMode === 'none') return null;
+  if (fund.rolloverMode !== 'capped') return fund.openingCapCents ?? null;
+  return Math.min(fund.allocationCents + fund.rolloverCapCents, fund.openingCapCents ?? Infinity);
+};
+
+export const changeCarry = (fund, choice, maximum = '') => ({
+  ...fund,
+  rolloverMode: choice === 'off' ? 'none' : 'full',
+  rolloverCapCents: null,
+  accumulationCapCents: null,
+  openingCapCents: choice === 'maximum' ? maximum : null,
+});

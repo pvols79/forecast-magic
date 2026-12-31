@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import {
   Box, Button, Checkbox, CheckboxGroup, FormControl, FormLabel, HStack, Input,
-  NumberInput, NumberInputField, Select, Stack, Switch, Text as ChakraText,
+  NumberInput, NumberInputField, Radio, RadioGroup, Select, Stack, Switch, Text as ChakraText,
 } from '@chakra-ui/react';
 
-import { createFundFormValue, toggleSinkingAutoAllocation } from './fundFormState';
+import { changeCarry, fundMaximum, createFundFormValue, toggleSinkingAutoAllocation } from './fundFormState';
 
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -18,9 +18,13 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
   const dollars = cents => cents == null ? '' : cents / 100;
   const cents = amount => amount === '' || !Number.isFinite(Number(amount)) ? null : Math.round(Number(amount) * 100);
 
+  const maximum = fundMaximum(value);
+  const invalidMaximum = value.fundType === 'operating' && maximum != null &&
+    (maximum === '' || maximum < value.allocationCents);
+
   const handleSubmit = event => {
     event.preventDefault();
-    onSave(value);
+    if (!invalidMaximum) onSave(value);
   };
 
   const setFundType = fundType => setValue(current => {
@@ -189,46 +193,37 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
         )}
         {value.fundType === 'operating' && (
           <Stack spacing={2}>
-            <FormControl>
-              <FormLabel>Rollover</FormLabel>
-              <Select value={value.rolloverMode} onChange={event => set('rolloverMode', event.target.value)}>
-                <option value="none">No rollover</option>
-                <option value="full">Carry balance forward</option>
-                <option value="capped">Cap total carry (existing rule)</option>
-              </Select>
-            </FormControl>
-            {value.rolloverMode === 'capped' && (
-              <FormControl>
-                <FormLabel>Maximum total carry before new allocation</FormLabel>
-                <NumberInput min={0} precision={2} value={dollars(value.rolloverCapCents)} onChange={amount => set('rolloverCapCents', cents(amount) ?? 0)}>
-                  <NumberInputField />
-                </NumberInput>
-              </FormControl>
+            <Checkbox isChecked={value.rolloverMode !== 'none'}
+              onChange={event => setValue(changeCarry(value, event.target.checked ? 'unlimited' : 'off'))}>
+              Carry over unused balance
+            </Checkbox>
+            {value.rolloverMode !== 'none' && (
+              <Stack pl={6}>
+                <RadioGroup aria-label="Carryover limit" value={maximum == null ? 'unlimited' : 'maximum'}
+                  onChange={choice => setValue(changeCarry(value, choice))}>
+                  <Stack>
+                    <Radio value="unlimited">Unlimited</Radio>
+                    <Radio value="maximum">Maximum fund balance</Radio>
+                  </Stack>
+                </RadioGroup>
+                {maximum != null && (
+                  <FormControl isInvalid={invalidMaximum} isRequired>
+                    <NumberInput min={0} precision={2} value={maximum === '' ? '' : dollars(maximum)}
+                      onChange={amount => setValue(changeCarry(value, 'maximum', cents(amount) ?? ''))}>
+                      <NumberInputField aria-label="Maximum fund balance in dollars" placeholder="Amount in dollars" />
+                    </NumberInput>
+                    <ChakraText fontSize="sm">Includes the next allocation. Any excess returns to Available to Spend.</ChakraText>
+                    {invalidMaximum && <ChakraText color="red.500" fontSize="sm">Enter at least the scheduled allocation.</ChakraText>}
+                  </FormControl>
+                )}
+                {value.accumulationCapCents != null && (
+                  <Box>
+                    <ChakraText fontSize="sm">Your previous growth limit of ${dollars(value.accumulationCapCents)} per period stays until you change carryover.</ChakraText>
+                    <Button size="sm" onClick={() => set('accumulationCapCents', null)}>Remove growth limit</Button>
+                  </Box>
+                )}
+              </Stack>
             )}
-            {value.rolloverMode !== 'none' && <>
-              <FormControl isInvalid={value.openingCapCents != null && value.openingCapCents < value.allocationCents}>
-                <FormLabel>Maximum fund balance</FormLabel>
-                <NumberInput min={0} precision={2} value={dollars(value.openingCapCents)}
-                  onChange={amount => set('openingCapCents', cents(amount))}>
-                  <NumberInputField placeholder="Unlimited" />
-                </NumberInput>
-                <ChakraText fontSize="sm">Enter the most you want reserved after rollover, including the new allocation. This must be at least the allocation amount. Leave blank for no fund maximum.</ChakraText>
-              </FormControl>
-              <Box as="details" open={fund?.accumulationCapCents != null || undefined}>
-                <Box as="summary" cursor="pointer" fontWeight="medium">
-                  Advanced rollover settings{value.accumulationCapCents != null && ' (growth limit active)'}
-                </Box>
-                <FormControl>
-                  <FormLabel>Maximum new carry per period</FormLabel>
-                  <NumberInput min={0} precision={2} value={dollars(value.accumulationCapCents)}
-                    onChange={amount => set('accumulationCapCents', cents(amount))}>
-                    <NumberInputField placeholder="Unlimited" />
-                  </NumberInput>
-                  <ChakraText fontSize="sm">Optional. Leave blank to let all unspent money roll over up to the fund maximum.</ChakraText>
-                </FormControl>
-              </Box>
-            </>}
-            <ChakraText fontSize="sm">Changes apply at the next rollover. Excess returns to Available to Spend when the period closes.</ChakraText>
           </Stack>
         )}
         <FormControl>
@@ -287,7 +282,7 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
         {fund?.id && <ChakraText fontSize="sm" color="gray.500">Opening amounts describe how this fund started. Use Adjust / move money to record later deposits or withdrawals with a reason.</ChakraText>}
         <HStack justify="flex-end">
           <Button onClick={onCancel}>Cancel</Button>
-          <Button type="submit" colorScheme="blue" isLoading={saving}>{fund?.id ? 'Save Changes' : 'Create Allocation'}</Button>
+          <Button type="submit" isDisabled={invalidMaximum} colorScheme="blue" isLoading={saving}>{fund?.id ? 'Save Changes' : 'Create Allocation'}</Button>
         </HStack>
       </Stack>
     </Box>
