@@ -36,6 +36,7 @@ const hydrateFund = (db, row) => {
       FROM operational_fund_schedule_days WHERE fund_id = ? ORDER BY until_cycle
     `).all(row.id),
     removedAllocationPeriods: db.prepare('SELECT period_start FROM operational_fund_allocation_removals WHERE fund_id = ?').all(row.id).map(entry => entry.period_start),
+    monthlyAmounts: JSON.parse(row.monthly_amounts),
     allocationCents: Number(row.allocation_cents),
     initialBalanceCents: Number(row.initial_balance_cents),
     periodType: row.period_type,
@@ -128,6 +129,7 @@ const normalizeInput = input => {
     name: String(input.name).trim(),
     fundType,
     allocationMode,
+    monthlyAmounts: fundType === 'operating' ? input.monthlyAmounts ?? {} : {},
     allocationCents: Number(input.allocationCents ?? 0),
     initialBalanceCents: fundType === 'sinking' ? Number(input.initialBalanceCents ?? 0) : 0,
     periodType,
@@ -163,7 +165,12 @@ const validateInput = fund => {
   for (const limit of [fund.accumulationCapCents, fund.openingCapCents]) {
     if (limit != null && (!Number.isSafeInteger(limit) || limit < 0)) throw new Error('Rollover limits must be non-negative whole cents.');
   }
-  if (fund.openingCapCents != null && fund.openingCapCents < fund.allocationCents) {
+  if (typeof fund.monthlyAmounts !== 'object' || Array.isArray(fund.monthlyAmounts) ||
+    Object.entries(fund.monthlyAmounts).some(([month, amount]) =>
+      !/^(0[1-9]|1[0-2])$/.test(month) || !Number.isSafeInteger(amount) || amount < 0)) {
+    throw new Error('Monthly amounts require a month from 01 to 12 and non-negative whole cents.');
+  }
+  if (fund.openingCapCents != null && fund.openingCapCents < Math.max(fund.allocationCents, ...Object.values(fund.monthlyAmounts))) {
     throw new Error('Maximum fund balance must cover the scheduled allocation.');
   }
   if (!['none', 'full', 'capped'].includes(fund.rolloverMode)) throw new Error('Unsupported rollover mode.');
@@ -244,7 +251,7 @@ export class OperationalFundRepository {
       const id = Number(result.lastInsertRowid);
       db.prepare('UPDATE operational_funds SET parent_id = ?, occasion_date = ?, purchased_on = ? WHERE id = ?').run(parentId, input.occasionDate || null, input.purchasedOn || null, id);
       db.prepare(`UPDATE operational_funds SET include_prior_spending = ?, accumulation_cap_cents = ?,
-        opening_cap_cents = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, id);
+        opening_cap_cents = ?, monthly_amounts = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, JSON.stringify(fund.monthlyAmounts), id);
       replaceCategories(db, id, fund.categoryIds);
       replaceTags(db, id, fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);
@@ -298,7 +305,7 @@ export class OperationalFundRepository {
         db.prepare('UPDATE operational_funds SET schedule_started_on = ? WHERE id = ?').run(startedOn, id);
       }
       db.prepare(`UPDATE operational_funds SET include_prior_spending = ?, accumulation_cap_cents = ?,
-        opening_cap_cents = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, id);
+        opening_cap_cents = ?, monthly_amounts = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, JSON.stringify(fund.monthlyAmounts), id);
       replaceCategories(db, Number(id), fund.categoryIds);
       replaceTags(db, Number(id), fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);

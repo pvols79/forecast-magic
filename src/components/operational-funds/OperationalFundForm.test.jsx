@@ -43,3 +43,11 @@ describe('Fund allocation schedule controls', () => {
     expect(() => renderForm(value)).not.toThrow();
   });
 });
+
+it('offers seasonal amounts only for operating funds and catches insufficient caps', () => {
+  const html = renderForm({ ...manualFund, fundType: 'operating', allocationMode: 'scheduled',
+    periodType: 'weekly', rolloverMode: 'full', openingCapCents: 8000, monthlyAmounts: { '12': 10000 } });
+  expect(html).toContain('December');
+  expect(html).toContain('Cover the largest scheduled allocation');
+  expect(renderForm(manualFund)).not.toContain('Monthly overrides');
+});
