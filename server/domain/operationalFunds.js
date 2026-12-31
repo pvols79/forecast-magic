@@ -15,7 +15,7 @@ export const isOpeningFundAllocation = (fund, allocation) => fundTypeFor(fund) =
 
 const isMappedTransaction = (fund, transaction, startDate, endDate, anchorDate) => {
   if (transaction.accountKey !== fund.accountKey) return false;
-  if (fundTypeFor(fund) === 'sinking' && getFundSpendingStart(fund) && transaction.date < getFundSpendingStart(fund)) return false;
+  if (getFundSpendingStart(fund) && transaction.date < getFundSpendingStart(fund)) return false;
   if (!matchesFundSelectors(fund, transaction)) return false;
   if (transaction.amount === 0) return false;
   if (transaction.date < startDate || transaction.date > endDate) return false;
@@ -179,7 +179,18 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
     ));
   }
 
-  let period = getPeriodForDate(fund, checkpoint.periodStart);
+  // Preserve recorded boundaries even after a schedule edit. Never
+  // manufacture extra contributions between two recorded openings.
+  const starts = (fund.recordedAllocationHistory || []).map(row => row.periodStart)
+    .filter(start => start >= checkpoint.periodStart && start <= currentPeriod.start).sort();
+  const following = new Map(starts.slice(1).map((start, i) => [starts[i], start]));
+  const replayPeriod = start => {
+    const nextStart = following.get(start);
+    if (nextStart) return { start, nextStart, end: addDays(nextStart, -1) };
+    const scheduled = getPeriodForDate(fund, start);
+    return { ...scheduled, start };
+  };
+  let period = replayPeriod(checkpoint.periodStart);
   let state = stateForPeriod(
     fund,
     period,
@@ -195,7 +206,7 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
   recordPeriod(state);
 
   while (period.start < currentPeriod.start) {
-    period = getPeriodForDate(fund, period.nextStart);
+    period = replayPeriod(period.nextStart);
     const { carryInCents, allocationCents } = nextFunding(fund, state, period.start, anchorDate);
     state = stateForPeriod(
       fund,
@@ -245,16 +256,22 @@ const publicFundState = (fund, state) => ({
 
 export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transactions = [], accountKey, anchorDate, endDate }) => {
   const activeFunds = funds.filter(fund => fund.active && (!accountKey || fund.accountKey === accountKey));
+  // Avoid scanning the entire historical register per fund per future day.
+  const futureByDate = new Map();
+  const starts = new Map(activeFunds.map(fund => [fund.id, fund.includePriorSpending
+    ? getFundSpendingStart(fund)
+    : checkpoints.get(fund.id)?.periodStart || getPeriodForDate(fund, anchorDate).start]));
   // A category on one fund and a tag on another can collide even when each
   // selector has a unique owner. Never silently draw down two reservations.
   for (const transaction of transactions) {
+    if (transaction.date > anchorDate && transaction.date <= endDate) {
+      if (!futureByDate.has(transaction.date)) futureByDate.set(transaction.date, []);
+      futureByDate.get(transaction.date).push(transaction);
+    }
     const matches = activeFunds.filter(fund => {
       if (fund.excludedTransactionIds?.includes(String(transaction.transactionId))) return false;
       if (transaction.date > anchorDate) return transaction.date <= endDate && isFutureMappedTransaction(fund, transaction, transaction.date);
-      const period = getPeriodForDate(fund, anchorDate);
-      const start = fund.includePriorSpending ? getFundSpendingStart(fund)
-        : checkpoints.get(fund.id)?.periodStart || period.start;
-      return isMappedTransaction(fund, transaction, start, anchorDate, anchorDate);
+      return isMappedTransaction(fund, transaction, starts.get(fund.id), anchorDate, anchorDate);
     });
     if (matches.length > 1) {
       const error = new Error(`Transaction ${transaction.transactionId || transaction.id} (${transaction.date}, ${transaction.description || 'transaction'}) matches more than one fund: ${matches.map(fund => fund.name).join(', ')}. Change the category/tag rules or exclude it from all but one fund.`);
@@ -312,7 +329,7 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
           };
         }
 
-        const todaysTransactions = transactions.filter(transaction => isFutureMappedTransaction(fund, transaction, date));
+        const todaysTransactions = (futureByDate.get(date) || []).filter(transaction => isFutureMappedTransaction(fund, transaction, date));
         const drawdown = annotateTransactions(todaysTransactions, fundState.balanceCents);
         const spendingCents = drawdown.annotated.reduce((sum, transaction) => sum + transaction.spendingCents, 0);
         const refundCents = drawdown.annotated.reduce((sum, transaction) => sum + transaction.refundCents, 0);

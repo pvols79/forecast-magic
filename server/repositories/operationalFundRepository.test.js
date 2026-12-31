@@ -611,3 +611,30 @@ it('keeps legacy carry caps and snapshots the rule at each opening across edits'
   expect(() => repository.update(item.id, { openingCapCents: 19999 })).toThrow(/cover/);
   expect(() => repository.update(item.id, { accumulationCapCents: -1 })).toThrow(/limits/);
 });
+
+it('migrates an existing capped fund without changing its reservation or historical carry', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const migrations = new URL('../db/migrations/', import.meta.url);
+  try {
+    for (const name of fs.readdirSync(migrations).filter(name => name.endsWith('.sql') && name < '021').sort()) {
+      db.exec(fs.readFileSync(new URL(name, migrations), 'utf8'));
+    }
+    db.exec(`INSERT INTO operational_funds
+      (id, account_key, name, allocation_cents, period_type, weekly_start_day, rollover_mode,
+       rollover_cap_cents, created_on, created_at, updated_at)
+      VALUES (1, 'plaid:1', 'Fuel', 12500, 'weekly', 1, 'capped', 7500, '2026-08-03', 'now', 'now');
+      INSERT INTO operational_fund_allocation_history VALUES (1,'2026-08-10','2026-08-16',12500,7500);
+      INSERT INTO operational_fund_current_state VALUES (1,'2026-08-10','2026-08-16',12500,7500,19000,'2026-08-11','now');`);
+    db.exec(fs.readFileSync(new URL('021_operating_limits.sql', migrations), 'utf8'));
+    expect(db.prepare('SELECT * FROM operational_funds').get()).toMatchObject({
+      rollover_mode: 'capped', rollover_cap_cents: 7500, accumulation_cap_cents: null, opening_cap_cents: null,
+    });
+    const history = db.prepare('SELECT * FROM operational_fund_allocation_history').get();
+    expect(history.carry_in_cents).toBe(7500);
+    expect(JSON.parse(history.rollover_policy)).toEqual({ rolloverMode: 'capped', rolloverCapCents: 7500 });
+    expect(db.prepare('SELECT remaining_cents FROM operational_fund_current_state').get().remaining_cents).toBe(19000);
+  } finally {
+    db.close();
+  }
+});
