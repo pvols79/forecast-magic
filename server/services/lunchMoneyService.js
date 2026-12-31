@@ -1,5 +1,5 @@
 import { getDatabase } from '../db/database.js';
-import { forecastLedger, forecastStart } from './forecastLedger.js';
+import { forecastLedger, forecastStart, forecastEnd } from './forecastLedger.js';
 import { matchOccurrences } from '../../src/recurringMatch.js';
 import axios from 'axios';
 import { getTransactionBalanceTreatment } from '../../src/transactionBalance.js';
@@ -306,7 +306,7 @@ export class LunchMoneyService {
     const observed = new Date().toISOString();
     const [accounts, transactions] = await Promise.all([
       key.startsWith('plaid:') ? this.getPlaidAccounts() : this.getManualAccounts(),
-      this.getTransactions(from, end, anchor),
+      this.getTransactions(from, forecastEnd(key, end), anchor),
     ]);
     const account = accounts.find(a => a.key === key);
     if (!account) throw Object.assign(new Error('Selected account unavailable.'), { status: 404 });

@@ -49,7 +49,7 @@ export function balanceWalkthrough(opening, events = []) {
     return { label, rows, change: running - before, running };
   });
   const working = steps[2].running;
-  const outstanding = events.filter(e => e.date <= opening.date && e.lmOutstanding);
+  const outstanding = events.filter(e => (e.verifiedEarly || e.date <= opening.date) && e.lmOutstanding);
   const adjusted = cents(opening.syncedAccountBalance) + outstanding.reduce((n,e) => n + cents(e.lmAmount), 0);
   return { start, steps, working, outstanding, adjusted, difference: base ? working - adjusted : null };
 }

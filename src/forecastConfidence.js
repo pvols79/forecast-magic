@@ -23,7 +23,7 @@ export function assessForecastConfidence({ account, projection, error, now = Dat
   const age = now - Date.parse(base?.verifiedAt);
   const synced = now - Date.parse(account?.lastUpdated);
   const calculated = now - Date.parse(projection.generatedAt);
-  const actual = events.filter(e => e.type !== 'recurring-projected' && e.lunchMoneySource !== 'recurring' && e.date <= opening.date);
+  const actual = events.filter(e => e.type !== 'recurring-projected' && e.lunchMoneySource !== 'recurring' && (e.verifiedEarly || e.date <= opening.date));
   const pending = actual.filter(e => !e.auditClearance && (e.lmOutstanding ?? (e.modelTreatment === 'opening' || e.isPending)));
   const stale = pending.filter(e => Date.parse(opening.date) - Date.parse(e.date) > 10 * day);
   const amount = e => Math.round((e.lmAmount ?? e.amount) * 100);
