@@ -34,8 +34,8 @@ or `/mcp/write`. Static keys remain valid and have a separate lifecycle.
 ## Enable on a staging deployment first
 
 1. Back up the SQLite volume with the application stopped or use a consistent
-   SQLite backup. Migration 018 adds three tables on startup even with OAuth off.
-2. Set a unique strong `ADMIN_PASSWORD` and a persistent, randomly generated
+   SQLite backup. Migrations 018–020 apply on startup even with OAuth off.
+2. In legacy mode set a unique strong `ADMIN_PASSWORD`. In both modes use a persistent, randomly generated
    `SESSION_SECRET` of at least 32 characters. Rotate any previously exposed read
    key and update existing clients. Keep all secrets out of version control.
 3. Obtain the exact redirect URI from the client configuration or current provider

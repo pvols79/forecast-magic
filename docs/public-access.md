@@ -76,7 +76,7 @@ people who may see all account names and available amounts.
 7. Rotate exposed bearer keys, including any shown in screenshots. Revoke old
    OAuth grants before publishing. These independent credentials remain valid
    across upgrades. Browser MFA does not protect a leaked bearer key. Keep
-   /mcp/write and ingestion routes restricted at the proxy to trusted integration
+   /mcp/write and legacy clearance mutations restricted at the proxy to trusted integration
    networks whenever possible. Apply edge throttling and review public access rules.
 
 ## Recovery and operations

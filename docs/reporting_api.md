@@ -7,7 +7,7 @@ The Reporting API is the automation boundary for n8n and similar local tools. It
 Set a dedicated secret in `.env` or the Docker Compose environment:
 
 ```text
-REPORTING_API_TOKEN=replace-with-a-separate-long-random-value
+REPORTING_API_TOKEN=
 ```
 
 A suitable value can be generated with:
