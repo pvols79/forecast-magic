@@ -50,6 +50,26 @@ export const getRolloverCarry = (remainingCents, mode, capCents) => {
   return 0;
 };
 
+// A single spendable balance. Limit only growth above the carry that
+// entered this period, then leave room for the actual next allocation.
+const nextFunding = (fund, state, date, anchorDate) => {
+  if (fundTypeFor(fund) === 'sinking') {
+    const carryInCents = state.remainingCents;
+    return { carryInCents, allocationCents: contributionForBoundary(fund, carryInCents, date, anchorDate) };
+  }
+  const allocationCents = contributionForBoundary(fund, 0, date, anchorDate);
+  const recorded = date <= anchorDate && fund.recordedAllocationHistory?.find(row => row.periodStart === date);
+  const policy = recorded?.rolloverPolicy ?? fund;
+  let carryInCents = getRolloverCarry(state.remainingCents, policy.rolloverMode, policy.rolloverCapCents);
+  if (policy.accumulationCapCents != null) {
+    carryInCents = Math.min(carryInCents, state.carryInCents + policy.accumulationCapCents);
+  }
+  if (policy.openingCapCents != null) {
+    carryInCents = Math.min(carryInCents, Math.max(0, policy.openingCapCents - allocationCents));
+  }
+  return { carryInCents, allocationCents };
+};
+
 const annotateTransactions = (transactions, startingCents) => {
   let balanceCents = startingCents;
   let remainingCents = Math.max(0, balanceCents);
@@ -175,11 +195,8 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
   recordPeriod(state);
 
   while (period.start < currentPeriod.start) {
-    const carryInCents = fundTypeFor(fund) === 'sinking'
-      ? state.remainingCents
-      : getRolloverCarry(state.remainingCents, fund.rolloverMode, fund.rolloverCapCents);
     period = getPeriodForDate(fund, period.nextStart);
-    const allocationCents = contributionForBoundary(fund, carryInCents, period.start, anchorDate);
+    const { carryInCents, allocationCents } = nextFunding(fund, state, period.start, anchorDate);
     state = stateForPeriod(
       fund,
       period,
@@ -268,10 +285,8 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
         let fundState = runningFunds.get(fund.id);
         if (fundState.nextPeriodStart === date) {
           const previousRemainingCents = fundState.remainingCents;
-          const carryInCents = fundTypeFor(fund) === 'sinking'
-            ? previousRemainingCents
-            : getRolloverCarry(previousRemainingCents, fund.rolloverMode, fund.rolloverCapCents);
-          const allocationCents = contributionForBoundary(fund, carryInCents, date, anchorDate);
+          const { carryInCents, allocationCents } = nextFunding(fund, fundState, date, anchorDate);
+          // Never credit hypothetical savings against future planned spending.
           const resultingRemainingCents = allocationCents + carryInCents;
           const projectedReserveCents = fundState.projectedReserveCents + allocationCents;
           const period = getPeriodForDate(fund, date);

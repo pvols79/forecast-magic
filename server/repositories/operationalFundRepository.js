@@ -40,6 +40,8 @@ const hydrateFund = (db, row) => {
     anchorMonth: row.anchor_month == null ? null : Number(row.anchor_month),
     anchorDay: row.anchor_day == null ? null : Number(row.anchor_day),
     rolloverMode: row.rollover_mode,
+    accumulationCapCents: row.accumulation_cap_cents,
+    openingCapCents: row.opening_cap_cents,
     rolloverCapCents: row.rollover_cap_cents == null ? null : Number(row.rollover_cap_cents),
     allocationEndDate: row.allocation_end_date,
     targetCents: row.target_cents == null ? null : Number(row.target_cents),
@@ -108,6 +110,8 @@ const validateTagOwnership = (db, fund, excludedFundId = -1) => {
 
 const normalizeInput = input => {
   const fundType = input.fundType || (input.periodType === 'all-time' ? 'reserved' : 'operating');
+  const optionalLimit = value => fundType === 'operating' && input.rolloverMode !== 'none'
+    && value != null && value !== '' ? Number(value) : null;
   const allocationMode = fundType === 'reserved' ? 'manual' : (input.allocationMode || 'scheduled');
   const periodType = fundType === 'reserved' || (fundType === 'sinking' && allocationMode === 'manual')
     ? 'all-time'
@@ -128,6 +132,8 @@ const normalizeInput = input => {
     anchorMonth: ['quarterly', 'yearly'].includes(periodType) ? Number(input.anchorMonth ?? 1) : null,
     anchorDay: ['monthly', 'quarterly', 'yearly'].includes(periodType) ? Number(input.anchorDay ?? 1) : null,
     rolloverMode,
+    accumulationCapCents: optionalLimit(input.accumulationCapCents),
+    openingCapCents: optionalLimit(input.openingCapCents),
     rolloverCapCents: rolloverMode === 'capped' ? Number(input.rolloverCapCents ?? 0) : null,
     allocationEndDate: input.allocationEndDate || null,
     targetCents: input.targetCents == null || input.targetCents === '' ? null : Number(input.targetCents),
@@ -151,6 +157,12 @@ const validateInput = fund => {
   if (fund.fundType === 'operating' && fund.periodType === 'all-time') throw new Error('Operating Funds require a recurring period.');
   if (fund.fundType === 'reserved' && fund.periodType !== 'all-time') throw new Error('Reserved Funds must use an all-time period.');
   if (fund.fundType === 'sinking' && fund.allocationMode === 'scheduled' && fund.periodType === 'all-time') throw new Error('Automatic Sinking allocations require a recurring period.');
+  for (const limit of [fund.accumulationCapCents, fund.openingCapCents]) {
+    if (limit != null && (!Number.isSafeInteger(limit) || limit < 0)) throw new Error('Rollover limits must be non-negative whole cents.');
+  }
+  if (fund.openingCapCents != null && fund.openingCapCents < fund.allocationCents) {
+    throw new Error('Opening balance limit must cover the scheduled allocation.');
+  }
   if (!['none', 'full', 'capped'].includes(fund.rolloverMode)) throw new Error('Unsupported rollover mode.');
   if (fund.rolloverMode === 'capped' && (!Number.isInteger(fund.rolloverCapCents) || fund.rolloverCapCents < 0)) throw new Error('A non-negative rollover cap is required.');
   if (fund.allocationEndDate && (!/^\d{4}-\d{2}-\d{2}$/.test(fund.allocationEndDate)
@@ -228,7 +240,8 @@ export class OperationalFundRepository {
       );
       const id = Number(result.lastInsertRowid);
       db.prepare('UPDATE operational_funds SET parent_id = ?, occasion_date = ?, purchased_on = ? WHERE id = ?').run(parentId, input.occasionDate || null, input.purchasedOn || null, id);
-      db.prepare('UPDATE operational_funds SET include_prior_spending = ? WHERE id = ?').run(fund.includePriorSpending ? 1 : 0, id);
+      db.prepare(`UPDATE operational_funds SET include_prior_spending = ?, accumulation_cap_cents = ?,
+        opening_cap_cents = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, id);
       replaceCategories(db, id, fund.categoryIds);
       replaceTags(db, id, fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);
@@ -281,7 +294,8 @@ export class OperationalFundRepository {
         const startedOn = getDateInTimezone(new Date(), timezone);
         db.prepare('UPDATE operational_funds SET schedule_started_on = ? WHERE id = ?').run(startedOn, id);
       }
-      db.prepare('UPDATE operational_funds SET include_prior_spending = ? WHERE id = ?').run(fund.includePriorSpending ? 1 : 0, id);
+      db.prepare(`UPDATE operational_funds SET include_prior_spending = ?, accumulation_cap_cents = ?,
+        opening_cap_cents = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, id);
       replaceCategories(db, Number(id), fund.categoryIds);
       replaceTags(db, Number(id), fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);
@@ -428,10 +442,14 @@ export class OperationalFundRepository {
     const fund = this.getById(fundId);
     if (!fund || fund.allocationMode !== 'scheduled' || fund.periodType === 'all-time') return;
     withTransaction(db => {
+      const policy = fund.fundType === 'operating' ? JSON.stringify({
+        rolloverMode: fund.rolloverMode, rolloverCapCents: fund.rolloverCapCents,
+        accumulationCapCents: fund.accumulationCapCents, openingCapCents: fund.openingCapCents,
+      }) : null;
       const insert = db.prepare(`
         INSERT INTO operational_fund_allocation_history
-          (fund_id, period_start, period_end, allocation_cents, carry_in_cents)
-        VALUES (?, ?, ?, ?, ?)
+          (fund_id, period_start, period_end, allocation_cents, carry_in_cents, rollover_policy)
+        VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(fund_id, period_start) DO UPDATE SET
           period_end = excluded.period_end,
           allocation_cents = CASE WHEN EXISTS (
@@ -441,7 +459,7 @@ export class OperationalFundRepository {
           carry_in_cents = excluded.carry_in_cents
       `);
       for (const period of periods) insert.run(
-        fundId, period.periodStart, period.periodEnd, period.allocationCents, period.carryInCents
+        fundId, period.periodStart, period.periodEnd, period.allocationCents, period.carryInCents, policy
       );
     });
   }
@@ -456,6 +474,7 @@ export class OperationalFundRepository {
       periodEnd: row.period_end,
       allocationCents: Number(row.allocation_cents),
       carryInCents: Number(row.carry_in_cents),
+      rolloverPolicy: row.rollover_policy ? JSON.parse(row.rollover_policy) : null,
       removedAt: row.removed_at || null,
     }));
   }

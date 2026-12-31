@@ -574,3 +574,40 @@ it.each(['operating', 'sinking'])('refreshes the %s register after historical ed
   expect(await balance('2026-08-24')).toBe(90000);
   expect(repository.getAllocationHistory(item.id).map(r => r.allocationCents)).toEqual([30000, 20000, 20000, 20000]);
 });
+
+it('applies both limits to one balance, preserves earned carry and reserves future holds linearly', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-03', allocationCents: 20000,
+    rolloverMode: 'full', accumulationCapCents: 5000, openingCapCents: 80000 }));
+  const rows = [];
+  const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+  const project = day => service.getProjection(item.accountKey, day, '2027-01-04');
+  const initial = await project('2026-08-03');
+  expect(initial.days.at(-1).totalReservedCents).toBe(23 * 20000);
+  expect(initial.days.at(-1).boundaryAnnotations[0].resultingRemainingCents).toBe(80000);
+  expect((await project('2026-09-14')).currentReservedCents).toBe(50000);
+  rows.push({ accountKey: item.accountKey, transactionId: 1, type: 'actual', date: '2026-09-15', categoryId: 10, amount: -125 });
+  expect((await project('2026-09-21')).currentReservedCents).toBe(55000);
+  expect((await project('2026-11-02')).currentReservedCents).toBe(80000);
+  rows.push({ ...rows[0], transactionId: 2, amount: -250, date: '2026-11-03' });
+  expect((await project('2026-11-09')).currentReservedCents).toBe(75000);
+  rows.push({ ...rows[0], transactionId: 3, amount: -900, date: '2026-11-10' });
+  expect((await project('2026-11-10')).currentReservedCents).toBe(0);
+  expect((await project('2026-11-16')).currentReservedCents).toBe(20000);
+});
+
+it('keeps legacy carry caps and snapshots the rule at each opening across edits', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-03', allocationCents: 20000,
+    rolloverMode: 'capped', rolloverCapCents: 7500 }));
+  const service = new OperationalFundService(repository, { getTransactions: async () => [] });
+  const balance = async day => (await service.getProjection(item.accountKey, day, day)).currentReservedCents;
+  await balance('2026-08-03');
+  expect(await balance('2026-08-17')).toBe(27500);
+  repository.update(item.id, { rolloverMode: 'full', accumulationCapCents: 5000 });
+  expect(await balance('2026-08-17')).toBe(27500);
+  expect(await balance('2026-08-24')).toBe(32500);
+  repository.update(item.id, { accumulationCapCents: null, openingCapCents: 45000 });
+  expect(await balance('2026-08-31')).toBe(45000);
+  expect(await balance('2026-08-31')).toBe(45000);
+  expect(() => repository.update(item.id, { openingCapCents: 19999 })).toThrow(/cover/);
+  expect(() => repository.update(item.id, { accumulationCapCents: -1 })).toThrow(/limits/);
+});
