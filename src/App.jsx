@@ -29,7 +29,7 @@ import { getNinetyDayLow } from './forecastDetail';
 import ForecastDetail from './components/ForecastDetail';
 import ForecastConfidence from './components/ForecastConfidence';
 import {
-  clearApiKey, getApiErrorMessage, getAuthStatus, getOperationalFundProjection,
+  clearApiKey, getApiErrorMessage, getAuthStatus,
   getSettings, loginAdmin, logoutAdmin, saveApiKey, updateTimezone,
 } from './backendApi';
 
@@ -207,11 +207,13 @@ function App() {
     const queryStartDate = recurringLookback(startDate);
 
     try {
-      const [recurringData, ledger, fundProjection] = await Promise.all([
+      const [recurringData, ledger] = await Promise.all([
         getRecurringData(queryStartDate, modelEndDate),
-        getForecastLedger(selectedAccountId, startDate, modelEndDate),
-        getOperationalFundProjection(selectedAccountId, startDate, modelEndDate, !isAdminView),
+        getForecastLedger(selectedAccountId, startDate, modelEndDate, isAdminView ? 'admin' : 'household'),
       ]);
+      const { fundProjection } = ledger;
+      if (!fundProjection) throw Error('Missing fund projection. Refresh the application.');
+      const received = performance.now();
       const events = [...ledger.transactions, ...recurringData.events];
       const build = throughDate => applyOperationalFunds(projectCashFlow(
         [ledger.account],
@@ -230,6 +232,8 @@ function App() {
         account: ledger.account,
         forecastDetail: {
           ...selectedProjection, validation: ledger.validation, balanceUncertain: ledger.balanceUncertain, gapCents: ledger.gapCents, queryStartDate: ledger.startDate || queryStartDate, queryEndDate: modelEndDate,
+          timings: ledger.timings && { ...ledger.timings, browser: performance.now() - received,
+            elapsed: Date.now() - Date.parse(requestedAt) },
           requestedAt, generatedAt: new Date().toISOString(),
           recurringOccurrences: (recurringData.occurrences || []).filter(event => event.accountKey === selectedAccountId && event.date <= endDate),
         },

@@ -1,3 +1,4 @@
+import { decodeBaseline } from "../db/checkpointStorage.js";
 import { identity } from '../domain/forecastBaseline.js';
 import { getDateInTimezone } from '../domain/periods.js';
 import { getDatabase, withTransaction } from '../db/database.js';
@@ -43,7 +44,7 @@ export function recordForecastValidation({ accountKey, verifiedAt, workingBalanc
 
 export function loadBaseline(key) {
   const row = getDatabase().prepare('SELECT baseline_json FROM forecast_validations WHERE account_key=? ORDER BY id DESC LIMIT 1').get(key);
-  return row?.baseline_json ? JSON.parse(row.baseline_json) : null;
+  return row?.baseline_json ? decodeBaseline(row.baseline_json) : null;
 }
 
 export async function captureBaseline(input, service, approval = null) {

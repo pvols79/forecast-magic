@@ -301,12 +301,12 @@ export class LunchMoneyService {
     };
   }
 
-  async getForecastLedger(key, start, end, anchor) {
+  async getForecastLedger(key, start, end, anchor, read = this.getTransactions.bind(this)) {
     const from = forecastStart(key, start);
     const observed = new Date().toISOString();
     const [accounts, transactions] = await Promise.all([
       key.startsWith('plaid:') ? this.getPlaidAccounts() : this.getManualAccounts(),
-      this.getTransactions(from, forecastEnd(key, end), anchor),
+      read(from, forecastEnd(key, end), anchor),
     ]);
     const account = accounts.find(a => a.key === key);
     if (!account) throw Object.assign(new Error('Selected account unavailable.'), { status: 404 });

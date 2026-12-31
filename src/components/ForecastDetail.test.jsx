@@ -78,3 +78,17 @@ it('explains early activity and warns about an unlinked manual paycheck without 
   for (const value of ['Future-dated transactions already included', 'Sample bill', 'Replaced · LM #9', 'Both count']) expect(html).toContain(value);
   expect(projection.dailyBalances.at(-1).balance).toBe(900);
 });
+
+it('defers large closed tables and reports refresh measurements', () => {
+  const date = '2026-12-27';
+  const account = { key: 'plaid:1', balance: 1000 };
+  const projection = applyOperationalFunds(projectCashFlow([account], [], account.key, 1, { anchorDate: date }),
+    { days: [{ date, funds: [], totalReservedCents: 0 }] });
+  projection.timings = { model: 12.3 };
+  projection.recurringOccurrences = Array.from({ length: 60 }, (_, recurringId) =>
+    ({ date, recurringId, description: 'Deferred merchant', amount: -1, status: 'expected' }));
+  const html = renderToStaticMarkup(<ChakraProvider><ForecastDetail account={account} projection={projection} /></ChakraProvider>);
+  expect(html).toContain('Refresh performance');
+  expect(html).toContain('12.3 ms');
+  expect(html).not.toContain('Deferred merchant');
+});

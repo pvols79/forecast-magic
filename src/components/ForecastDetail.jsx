@@ -1,6 +1,7 @@
+import { createContext, useContext, useState } from 'react';
 import { balanceWalkthrough, dailyMovement, periodOpening, recurringWarnings } from '../forecastDetail';
 import {
-  Badge, Box, Heading, HStack, Table, Tbody, Td, Text, Th, Thead, Tr, VStack, useColorModeValue,
+  Badge, Box, Button, Heading, HStack, Table, Tbody, Td, Text, Th, Thead, Tr, VStack, useColorModeValue,
 } from '@chakra-ui/react';
 import { formatCurrency } from '../utils';
 
@@ -20,17 +21,37 @@ const decision = event => event.verifiedEarly && event.balanceInference === 'bas
   'recurring-satisfied': 'Skipped: an LM transaction satisfies this recurring occurrence',
 })[event.modelTreatment] || event.modelTreatment;
 
+const Expanded = createContext(true);
+const pageSize = 50;
+
 const ReportTable = ({ headers, rows, numericFrom = headers.length - 2 }) => {
   const bg = useColorModeValue('white', 'gray.700');
+  const expanded = useContext(Expanded);
+  const [page, setPage] = useState(0);
+  const last = Math.ceil(rows.length / pageSize) - 1;
+  const current = Math.min(page, last);
+  const from = current * pageSize;
+  if (!expanded && rows.length > pageSize) return null;
   return !rows.length ? <Text color="gray.500" mt={3}>None in the queried range.</Text> :
-    <Box overflow="auto" maxH="440px" mt={3}><Table size="sm"><Thead position="sticky" top={0} bg={bg} zIndex={1}><Tr>{headers.map((header, index) => <Th key={header} isNumeric={index >= numericFrom}>{header}</Th>)}</Tr></Thead><Tbody>
-      {rows.map((row, index) => <Tr key={index}>{row.map((cell, column) => <Td key={column} isNumeric={column >= numericFrom} whiteSpace={column >= numericFrom ? 'nowrap' : undefined}>{cell}</Td>)}</Tr>)}
-    </Tbody></Table></Box>;
+    <Box mt={3}>
+    {last > 0 && <HStack justify="end" my={2} fontSize="sm">
+      <Text>{from + 1}–{Math.min(from + pageSize, rows.length)} of {rows.length}</Text>
+      <Button size="xs" isDisabled={!current} onClick={() => setPage(current - 1)}>Previous</Button>
+      <Button size="xs" isDisabled={current === last} onClick={() => setPage(current + 1)}>Next</Button>
+    </HStack>}
+    <Box key={current} overflow="auto" maxH="440px"><Table size="sm"><Thead position="sticky" top={0} bg={bg} zIndex={1}><Tr>{headers.map((header, index) => <Th key={header} isNumeric={index >= numericFrom}>{header}</Th>)}</Tr></Thead><Tbody>
+      {rows.slice(from, from + pageSize).map((row, index) => <Tr key={index}>{row.map((cell, column) => <Td key={column} isNumeric={column >= numericFrom} whiteSpace={column >= numericFrom ? 'nowrap' : undefined}>{cell}</Td>)}</Tr>)}
+    </Tbody></Table></Box></Box>;
 };
 
-const Section = ({ title, children, open = false }) => <Box as="details" open={open || undefined} borderTopWidth="1px" py={4}>
-  <Box as="summary" cursor="pointer" fontWeight="semibold">{title}</Box>{children}
-</Box>;
+const Section = ({ title, children, open = false }) => {
+  const [expanded, setExpanded] = useState(open);
+  return <Box as="details" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}
+    borderTopWidth="1px" py={4}>
+    <Box as="summary" cursor="pointer" fontWeight="semibold">{title}</Box>
+    <Expanded.Provider value={expanded}>{children}</Expanded.Provider>
+  </Box>;
+};
 
 const ForecastDetail = ({ projection, account }) => {
   const bg = useColorModeValue('white', 'gray.700');
@@ -163,6 +184,15 @@ const ForecastDetail = ({ projection, account }) => {
           `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.coveredCents), money(row.restoredCents),
         ])} />
       </Section>
+      {projection.timings && <Section title="Refresh performance">
+        <Text fontSize="sm">Times overlap. Total includes the separate recurring request, network and calculation through chart preparation.</Text>
+        {Object.entries({ elapsed: 'Total before rendering', total: 'Ledger and funds server request',
+          transactions: 'Lunch Money transactions and tags', history: 'Read fund history',
+          model: 'Calculate funds', writes: 'Save fund changes', browser: 'Browser calculation' })
+          .filter(([key]) => Number.isFinite(projection.timings[key]))
+          .map(([key, label]) => <Box key={key}>{line(label, projection.timings[key].toFixed(1) + ' ms')}</Box>)}
+        {line('Completed periods reused', projection.timings.reusedPeriods || 0)}
+      </Section>}
       <Badge mt={3}>Read-only calculation report</Badge>
     </Box>
   </VStack>;

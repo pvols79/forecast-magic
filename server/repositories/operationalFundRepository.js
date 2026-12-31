@@ -437,6 +437,9 @@ export class OperationalFundRepository {
         remaining_cents = excluded.remaining_cents,
         calculated_through = excluded.calculated_through,
         updated_at = excluded.updated_at
+      WHERE period_start IS NOT excluded.period_start OR period_end IS NOT excluded.period_end
+        OR allocation_cents IS NOT excluded.allocation_cents OR carry_in_cents IS NOT excluded.carry_in_cents
+        OR remaining_cents IS NOT excluded.remaining_cents OR calculated_through IS NOT excluded.calculated_through
     `).run(
       state.fundId, state.periodStart, state.periodEnd, state.allocationCents,
       state.carryInCents, state.remainingCents, state.calculatedThrough,
