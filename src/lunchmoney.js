@@ -128,5 +128,5 @@ export const getTransactions = async (startDate, endDate, anchorDate = startDate
   return unwrapList(response.data, 'transactions');
 };
 
-export const getForecastLedger = async (accountKey, anchorDate, endDate) =>
-  (await axios.get(`${API_URL}/forecast-ledger`, { params: { accountKey, anchorDate, endDate } })).data;
+export const getForecastLedger = async (accountKey, anchorDate, endDate, view) =>
+  (await axios.get(`${API_URL}/forecast-ledger`, { params: { accountKey, anchorDate, endDate, withFunds: Boolean(view), view } })).data;

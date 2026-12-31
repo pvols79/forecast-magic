@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { addDays, getPeriodForDate } from './periods.js';
 import { matchesFundSelectors } from './fundMatching.js';
 
@@ -31,8 +32,23 @@ const isFutureMappedTransaction = (fund, transaction, date) =>
   transaction.date === date &&
   ['actual', 'pending', 'future'].includes(transaction.type);
 
+// Rows in the projection index are ascending by date. Keep the standalone
+// calculator compatible with callers passing an unsorted transaction list.
+const lowerBound = (rows, date) => {
+  let lo = 0, hi = rows.length;
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (rows[mid].date < date) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+};
+
 const transactionsForPeriod = (fund, transactions, period, throughDate, anchorDate) =>
-  transactions.filter(transaction => isMappedTransaction(
+  (fund.byOpening ? transactions.slice(
+    fund.includePriorSpending && (fund.periodType === 'all-time' || period.start === fund.historicalSpendingPeriodStart)
+      ? 0 : lowerBound(transactions, period.start),
+    lowerBound(transactions, throughDate + 'T')) : transactions).filter(transaction => isMappedTransaction(
     fund,
     transaction,
     fund.includePriorSpending && (fund.periodType === 'all-time' || period.start === fund.historicalSpendingPeriodStart)
@@ -52,13 +68,16 @@ export const getRolloverCarry = (remainingCents, mode, capCents) => {
 
 // A single spendable balance. Limit only growth above the carry that
 // entered this period, then leave room for the actual next allocation.
+const recordedAt = (fund, date) => fund.byOpening
+  ? fund.byOpening.get(date) : fund.recordedAllocationHistory?.find(row => row.periodStart === date);
+
 const nextFunding = (fund, state, date, anchorDate) => {
   if (fundTypeFor(fund) === 'sinking') {
     const carryInCents = state.remainingCents;
     return { carryInCents, allocationCents: contributionForBoundary(fund, carryInCents, date, anchorDate) };
   }
   const allocationCents = contributionForBoundary(fund, 0, date, anchorDate);
-  const recorded = date <= anchorDate && fund.recordedAllocationHistory?.find(row => row.periodStart === date);
+  const recorded = date <= anchorDate && recordedAt(fund, date);
   const policy = recorded?.rolloverPolicy ?? fund;
   let carryInCents = getRolloverCarry(state.remainingCents, policy.rolloverMode, policy.rolloverCapCents);
   if (policy.accumulationCapCents != null) {
@@ -137,7 +156,7 @@ const contributionForBoundary = (fund, remainingCents, date, anchorDate) => {
   if (fund.removedAllocationPeriods?.includes(date)) return 0;
   // Saved past contributions are actual funding, not today's schedule applied
   // retroactively. Keep their amounts when replaying spending or adjustments.
-  const recorded = date <= anchorDate && fund.recordedAllocationHistory?.find(entry => entry.periodStart === date);
+  const recorded = date <= anchorDate && recordedAt(fund, date);
   if (recorded) return recorded.allocationCents;
   if (fund.allocationEndDate && date > fund.allocationEndDate) return 0;
   if (fund.scheduleStartedOn && date <= fund.scheduleStartedOn) return 0;
@@ -151,7 +170,7 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
   const currentPeriod = getPeriodForDate(fund, anchorDate);
   const allocationHistory = [];
   const recordPeriod = state => {
-    if (allocationModeFor(fund) === 'scheduled' && fund.periodType !== 'all-time' && (!fund.scheduleStartedOn || state.periodStart > fund.scheduleStartedOn || fund.recordedAllocationHistory?.some(entry => entry.periodStart === state.periodStart))) {
+    if (allocationModeFor(fund) === 'scheduled' && fund.periodType !== 'all-time' && (!fund.scheduleStartedOn || state.periodStart > fund.scheduleStartedOn || recordedAt(fund, state.periodStart))) {
       allocationHistory.push({
         periodStart: state.periodStart,
         periodEnd: state.periodEnd,
@@ -202,7 +221,7 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
     fund,
     period,
     fund.removedAllocationPeriods?.includes(period.start) ? 0
-      : period.start === currentPeriod.start && fundTypeFor(fund) === 'operating' && !fund.recordedAllocationHistory?.some(entry => entry.periodStart === period.start)
+      : period.start === currentPeriod.start && fundTypeFor(fund) === 'operating' && !recordedAt(fund, period.start)
         ? contributionForBoundary(fund, checkpoint.carryInCents, period.start, anchorDate)
         : checkpoint.allocationCents,
     checkpoint.carryInCents,
@@ -261,10 +280,54 @@ const publicFundState = (fund, state) => ({
   allocationHistory: state.allocationHistory || [],
 });
 
-export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transactions = [], accountKey, anchorDate, endDate }) => {
+// A closed period affects its successor only through its closing balance.
+// Rebuild the daily signed totals from fresh matches on every request. Resume
+// at the first changed day’s opening, including deletions and category moves.
+// No raw bank transactions are cached. Configuration changes force full replay.
+function replay(fund, checkpoint, rows, anchor, cache, metrics) {
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  const calculate = start => calculateCurrentFundState(fund, start, rows, anchor);
+  if (!cache || !checkpoint || fund.periodType === 'all-time') return calculate(checkpoint);
+  const key = JSON.stringify([fund.accountKey, fund.id]);
+  const signature = createHash('sha256').update(JSON.stringify([anchor, fund, checkpoint])).digest('hex');
+  const daily = new Map();
+  const excluded = new Set(fund.excludedTransactionIds);
+  for (const row of rows) {
+    if (!excluded.has(String(row.transactionId))) {
+      daily.set(row.date, (daily.get(row.date) || 0) + Math.round(row.amount * 100));
+    }
+  }
+  const previous = cache.get(key);
+  let start = checkpoint;
+  let prefix = [];
+  if (previous?.signature === signature) {
+    let dirty = anchor;
+    for (const [a, b] of [[daily, previous.daily], [previous.daily, daily]]) {
+      for (const [date, net] of a) if (date < dirty && net !== b.get(date)) dirty = date;
+    }
+    // Always recompute the open period, including display-only edits.
+    const index = previous.history.findLastIndex(p => p.periodStart <= dirty);
+    if (index > 0) {
+      prefix = previous.history.slice(0, index);
+      start = previous.history[index];
+      if (metrics) metrics.reusedPeriods = (metrics.reusedPeriods || 0) + index;
+    }
+  }
+  const state = calculate(start);
+  state.allocationHistory = [...prefix, ...state.allocationHistory];
+  cache.delete(key);
+  if (daily.size <= 4096 && state.allocationHistory.length <= 4096) {
+    if (cache.size >= 128) cache.delete(cache.keys().next().value);
+    cache.set(key, { signature, daily, history: state.allocationHistory.map(p => ({ ...p })) });
+  }
+  return state;
+}
+
+export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transactions = [], accountKey, anchorDate, endDate, replayCache, metrics }) => {
   const activeFunds = funds.filter(fund => fund.active && (!accountKey || fund.accountKey === accountKey));
   // Avoid scanning the entire historical register per fund per future day.
   const futureByDate = new Map();
+  const historical = new Map(activeFunds.map(f => [f.id, []]));
   const starts = new Map(activeFunds.map(fund => [fund.id, fund.includePriorSpending
     ? getFundSpendingStart(fund)
     : checkpoints.get(fund.id)?.periodStart || getPeriodForDate(fund, anchorDate).start]));
@@ -276,9 +339,10 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
       futureByDate.get(transaction.date).push(transaction);
     }
     const matches = activeFunds.filter(fund => {
-      if (fund.excludedTransactionIds?.includes(String(transaction.transactionId))) return false;
       if (transaction.date > anchorDate) return transaction.date <= endDate && isFutureMappedTransaction(fund, transaction, transaction.date);
-      return isMappedTransaction(fund, transaction, starts.get(fund.id), anchorDate, anchorDate);
+      if (!isMappedTransaction(fund, transaction, starts.get(fund.id), anchorDate, anchorDate)) return false;
+      historical.get(fund.id).push(transaction);
+      return !fund.excludedTransactionIds?.includes(String(transaction.transactionId));
     });
     if (matches.length > 1) {
       const error = new Error(`Transaction ${transaction.transactionId || transaction.id} (${transaction.date}, ${transaction.description || 'transaction'}) matches more than one fund: ${matches.map(fund => fund.name).join(', ')}. Change the category/tag rules or exclude it from all but one fund.`);
@@ -288,7 +352,8 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
   }
   const currentStates = activeFunds.map(fund => ({
     fund,
-    state: calculateCurrentFundState(fund, checkpoints.get(fund.id), transactions, anchorDate),
+    state: replay({ ...fund, byOpening: new Map(fund.recordedAllocationHistory?.map(p => [p.periodStart, p])) },
+      checkpoints.get(fund.id), historical.get(fund.id), anchorDate, replayCache, metrics),
   }));
   const runningFunds = new Map(currentStates.map(({ fund, state }) => [
     fund.id,

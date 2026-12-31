@@ -11,6 +11,7 @@ export class OperationalFundService {
     repository = new OperationalFundRepository(),
     lunchMoneyService = new LunchMoneyService()
   ) {
+    this.replayCache = new Map();
     this.repository = repository;
     this.lunchMoneyService = lunchMoneyService;
   }
@@ -93,7 +94,8 @@ export class OperationalFundService {
       beforeCents, releasedCents, afterCents: beforeCents - releasedCents };
   }
 
-  async getProjection(accountKey, anchorDate, endDate, { persist = true } = {}) {
+  async getProjection(accountKey, anchorDate, endDate, { persist = true, read = this.lunchMoneyService.getTransactions.bind(this.lunchMoneyService), metrics = {} } = {}) {
+    const began = performance.now();
     const listed = this.repository.listByAccount(accountKey, { includeDisabled: false });
     const funds = listed.filter(fund => !fund.parentId || listed.some(parent => parent.id === fund.parentId)).map(fund => ({ ...fund, recordedAllocationHistory: this.repository.getAllocationHistory(fund.id) }));
     if (funds.length === 0) {
@@ -131,12 +133,15 @@ export class OperationalFundService {
       return fund.includePriorSpending ? getFundSpendingStart(fund) : fund.historicalSpendingPeriodStart;
     }));
 
-    const transactions = await this.lunchMoneyService.getTransactions(
+    metrics.history = performance.now() - began;
+    const transactions = await read(
       transactionStart,
       endDate,
       anchorDate
     );
+    const compute = performance.now();
     const projection = projectOperationalFunds({
+      replayCache: this.replayCache, metrics,
       funds,
       checkpoints,
       transactions,
@@ -145,11 +150,21 @@ export class OperationalFundService {
       endDate,
     });
 
+    const writes = performance.now();
+    metrics.model = writes - compute;
     if (!persist) return projection;
+    const histories = new Map(funds.map(f => [f.id, f.recordedAllocationHistory]));
     for (const state of projection.currentFunds) {
       if (state.allocationMode === 'scheduled' && state.periodType !== 'all-time') {
-        this.repository.saveAllocationHistory(state.id, state.allocationHistory);
-        state.allocationHistory = this.repository.getAllocationHistory(state.id);
+        const history = histories.get(state.id);
+        const recorded = new Map(history.map(row => [row.periodStart, row]));
+        const changed = state.allocationHistory.filter(row => {
+          const prior = recorded.get(row.periodStart);
+          return !prior || prior.periodEnd !== row.periodEnd || prior.carryInCents !== row.carryInCents ||
+            (!prior.removedAt && prior.allocationCents !== row.allocationCents);
+        });
+        if (changed.length) this.repository.saveAllocationHistory(state.id, changed);
+        state.allocationHistory = changed.length ? this.repository.getAllocationHistory(state.id) : history;
       }
       this.repository.saveCurrentState({
         fundId: state.id,
@@ -162,6 +177,7 @@ export class OperationalFundService {
       });
     }
 
+    metrics.writes = performance.now() - writes;
     return rollUpFundProjection(projection, funds);
   }
 }
