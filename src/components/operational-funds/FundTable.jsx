@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react';
 import { Badge, Box, Button, HStack, Input, Select, Table, Tbody, Td, Text, Th, Thead, Tr, useColorModeValue } from '@chakra-ui/react';
 import { formatCurrency } from '../../utils';
-import { allocationStatus } from '../../forecastDetail';
+import { allocationStatus, getNinetyDayLow } from '../../forecastDetail';
 import { nextAllocation } from './fundSchedule';
 
 export const money = cents => cents == null ? '—' : formatCurrency(cents / 100);
@@ -9,8 +9,15 @@ export const dateText = date => new Date(date + 'T00:00:00').toLocaleDateString(
 export const source = row => row.sourceFundName && row.sourceFundId !== row.fundId ? row.name + ' / ' + row.sourceFundName : row.name;
 
 export function FundSummary({ days, schedule }) {
+  const low = days?.length && days.every(day => Number.isFinite(day.availableBalance))
+    ? getNinetyDayLow(days, days[0].date) : null;
   return <HStack justify="space-between" align="start" flexWrap="wrap" py={4} gap={3}>
     <Box><Text fontSize="sm">Total reserved</Text><Text fontSize="2xl" fontWeight="bold">{formatCurrency(days?.[0]?.reservedOperationalFunds) || '—'}</Text></Box>
+    {low && <Box>
+      <Text fontSize="sm">90-day low · Available to Spend</Text>
+      <Text fontSize="2xl" fontWeight="bold" color={low.availableBalance < 0 ? 'red.500' : undefined}>{formatCurrency(low.availableBalance)}</Text>
+      <Text fontSize="xs">{dateText(low.date)} · Includes scheduled holds</Text>
+    </Box>}
     {schedule && <Box as="details" maxW="100%">
       <Box as="summary" cursor="pointer" fontWeight="semibold" py={2}>Next 30 days · {money(schedule.total)} in allocations</Box>
       <Box maxH="240px" overflow="auto">

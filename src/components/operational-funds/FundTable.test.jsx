@@ -72,3 +72,11 @@ it('separates the actual operating reserve from the next scheduled hold', () => 
   for (const text of ['$549.57', '-$89.73', '$659.84', '+$200.00']) expect(html).toContain(text);
   expect(html).not.toContain('$800.00');
 });
+
+it('shows the lowest available amount after holds in the first 90 days', () => {
+  const forecast = [{ date: '2027-01-01', availableBalance: 100 }, { date: '2027-04-01', availableBalance: -20 },
+    { date: '2027-04-02', availableBalance: -40 }];
+  const html = renderToStaticMarkup(<ChakraProvider><FundSummary days={forecast} /></ChakraProvider>);
+  expect(html).toContain('-$20.00');
+  expect(html).not.toContain('-$40.00');
+});
