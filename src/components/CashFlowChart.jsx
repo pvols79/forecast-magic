@@ -1,4 +1,4 @@
-import { dailyMovement, periodOpening } from '../forecastDetail';
+import { dailyMovement, boundaryLines } from '../forecastDetail';
 import { Line } from 'react-chartjs-2';
 import {
   Chart as ChartJS,
@@ -167,12 +167,8 @@ const CashFlowChart = ({ data, keyEvents, projectionDays = [], openingBalance, s
               details.push(`Fund Allocation impact: ${formatEventAmount({ amount: movement.fundImpact / 100 })}`);
             }
             if (boundaryAnnotations.length > 0) {
-              details.push('Period Changes');
-              boundaryAnnotations.forEach(annotation => {
-                const source = annotation.sourceFundName || annotation.name;
-                details.push(`${source}: ${formatCurrency(annotation.carryInCents / 100)} carried + ${formatCurrency(annotation.allocationCents / 100)} new`);
-                details.push(`Period opening: ${formatCurrency(periodOpening(annotation) / 100)}`);
-              });
+              details.push('Scheduled fund changes');
+              details.push(...boundaryAnnotations.flatMap(boundaryLines));
             }
             transactionSections.forEach(section => {
               const matchingEvents = transactionsForDate.filter(event => section.types.includes(event.type));

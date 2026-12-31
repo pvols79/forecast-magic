@@ -187,6 +187,7 @@ describe('Operational Fund engine', () => {
       makeFund({ rolloverMode: mode, rolloverCapCents: cap }),
     ], [transaction({ amount: -90 })], new Map(), '2026-08-18');
     const annotation = result.days.find(day => day.date === '2026-08-17').boundaryAnnotations[0];
+    expect(annotation.fundType).toBe("operating");
     expect(annotation.previousRemainingCents).toBe(6000);
     expect(annotation.carryInCents).toBe(expectedCarry);
     expect(annotation.reservedDeltaCents).toBe(15000);

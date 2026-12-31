@@ -1,3 +1,4 @@
+import { formatCurrency } from './utils';
 import { addDays } from '../server/domain/periods.js';
 
 // The floor uses the same available balance as the chart, including all holds.
@@ -68,4 +69,17 @@ export function dailyMovement(days, index) {
 
 export function periodOpening(row) {
   return row.resultingRemainingCents ?? row.carryInCents + row.allocationCents;
+}
+
+// Future operating balances assume no additional discretionary purchases.
+// Only the scheduled hold is a commitment in the cash forecast.
+export function boundaryLines(row) {
+  const money = cents => formatCurrency(cents / 100);
+  const name = row.sourceFundName && row.sourceFundId !== row.fundId
+    ? row.name + ' / ' + row.sourceFundName : row.sourceFundName || row.name;
+  if (row.fundType === 'operating') {
+    return [name + ' · planned hold ' + money(row.allocationCents)];
+  }
+  return [name + ' · new funding ' + money(row.allocationCents),
+    'Projected opening ' + money(periodOpening(row)) + ' (includes ' + money(row.carryInCents) + ' carried)'];
 }
