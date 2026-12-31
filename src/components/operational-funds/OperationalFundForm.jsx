@@ -188,24 +188,43 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
           </HStack>
         )}
         {value.fundType === 'operating' && (
-          <HStack align="start">
+          <Stack spacing={2}>
             <FormControl>
               <FormLabel>Rollover</FormLabel>
               <Select value={value.rolloverMode} onChange={event => set('rolloverMode', event.target.value)}>
                 <option value="none">No rollover</option>
-                <option value="full">Full rollover</option>
-                <option value="capped">Capped rollover</option>
+                <option value="full">Carry balance forward</option>
+                <option value="capped">Cap total carry (existing rule)</option>
               </Select>
             </FormControl>
             {value.rolloverMode === 'capped' && (
               <FormControl>
-                <FormLabel>Rollover Cap</FormLabel>
+                <FormLabel>Maximum total carry before new allocation</FormLabel>
                 <NumberInput min={0} precision={2} value={dollars(value.rolloverCapCents)} onChange={amount => set('rolloverCapCents', cents(amount) ?? 0)}>
                   <NumberInputField />
                 </NumberInput>
               </FormControl>
             )}
-          </HStack>
+            {value.rolloverMode !== 'none' && <>
+              <FormControl>
+                <FormLabel>Maximum new carry per period</FormLabel>
+                <NumberInput min={0} precision={2} value={dollars(value.accumulationCapCents)}
+                  onChange={amount => set('accumulationCapCents', cents(amount))}>
+                  <NumberInputField placeholder="Unlimited" />
+                </NumberInput>
+                <ChakraText fontSize="sm">Limits how much the cushion can grow. Previously earned carry remains available.</ChakraText>
+              </FormControl>
+              <FormControl isInvalid={value.openingCapCents != null && value.openingCapCents < value.allocationCents}>
+                <FormLabel>Maximum opening balance</FormLabel>
+                <NumberInput min={0} precision={2} value={dollars(value.openingCapCents)}
+                  onChange={amount => set('openingCapCents', cents(amount))}>
+                  <NumberInputField placeholder="Unlimited" />
+                </NumberInput>
+                <ChakraText fontSize="sm">Includes the next allocation and must cover it. Leave both optional limits blank for no additional limits.</ChakraText>
+              </FormControl>
+            </>}
+            <ChakraText fontSize="sm">Changes apply at the next rollover. Excess returns to Available to Spend when the period closes.</ChakraText>
+          </Stack>
         )}
         <FormControl>
           <FormLabel>Lunch Money Categories</FormLabel>
