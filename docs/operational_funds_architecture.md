@@ -44,14 +44,14 @@ The pure engine is in `server/domain/operationalFunds.js`. Financial period calc
 - Remaining amount
 - Date through which it was calculated
 
-When a period ends, the same row advances. There is no completed-period reporting history.
+When a period ends, the same row advances. The allocation history separately stores recorded dates, contributions, carry and the incoming rollover policy. Migration 021 leaves existing cap values unchanged and uses the policy at migration as the baseline for old rows. Earlier policy changes were never saved and cannot be inferred reliably. New rules apply to newly recorded openings. Replaying a correction updates carry without replacing the saved rule.
 
 ## Drawdown
 
-The backend requests live Lunch Money transactions beginning at the earliest active Fund checkpoint or current period boundary. A transaction draws down a Fund only when:
+The backend requests live Lunch Money transactions beginning at the earliest required opening across active Funds, including recorded allocations for scheduled Funds. A transaction draws down a Fund only when:
 
 - Its compound account key matches.
-- Its category ID is mapped to the Fund.
+- It matches the category and/or tag rules and the applicable history window.
 - It is a real actual, pending, or future-dated Lunch Money transaction represented by the ledger projection.
 - It is not excluded from that Fund.
 - It is an expense under the normalized internal sign convention.
@@ -69,9 +69,14 @@ carry = 0                                  (no rollover)
 carry = previous remaining                 (full rollover)
 carry = min(previous remaining, cap)       (capped rollover)
 
+carry = min(carry, previous carry-in + accumulation cap)   (if configured)
+carry = min(carry, max(0, opening cap - new allocation))    (if configured)
+released at actual close = previous remaining - carry
 new remaining = allocation + carry
 future commitment delta = allocation
 ```
+
+These limits apply to operating funds. A zero accumulation cap retains existing carry but permits no growth. No rollover releases everything. Spending can exhaust the entire balance. A release leaves more working cash unrestricted without a ledger inflow. Future dates never credit a hypothetical release. A sinking fund carries its positive remainder and applies the separate funding goal.
 
 The Fund's period balance and its projected commitment are distinct. Rollover determines the new period's spendable Fund balance. Independently, every future period contributes one flat allocation to the chart's committed reserve. With 25 remaining and a 150 allocation, the new full-rollover Fund balance is 175 and the future projection adds only the new 150 commitment.
 

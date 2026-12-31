@@ -638,3 +638,25 @@ it('migrates an existing capped fund without changing its reservation or histori
     db.close();
   }
 });
+
+it('keeps register and drawdown aligned for purchases before creation within the first week', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-05', rolloverMode: 'full' }));
+  const rows = [{ accountKey: item.accountKey, transactionId: 1, type: 'actual', date: '2026-08-04', categoryId: 10, amount: -50 }];
+  const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+  const project = day => service.getProjection(item.accountKey, day, day);
+  expect((await project('2026-08-06')).currentReservedCents).toBe(15000);
+  expect((await project('2026-08-12')).currentReservedCents).toBe(30000);
+  repository.update(item.id, { includePriorSpending: true });
+  expect((await project('2026-08-12')).currentReservedCents).toBe(25000);
+});
+
+it('carries through a recorded schedule gap without manufacturing intermediate allocations', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-03', rolloverMode: 'full' }));
+  repository.saveAllocationHistory(item.id, [
+    { periodStart: '2026-08-03', periodEnd: '2026-08-16', allocationCents: 12000, carryInCents: 0 },
+    { periodStart: '2026-08-17', periodEnd: '2026-08-23', allocationCents: 15000, carryInCents: 12000 },
+  ]);
+  const service = new OperationalFundService(repository, { getTransactions: async () => [] });
+  expect((await service.getProjection(item.accountKey, '2026-08-18', '2026-08-18')).currentReservedCents).toBe(27000);
+  expect(repository.getAllocationHistory(item.id)).toHaveLength(2);
+});
