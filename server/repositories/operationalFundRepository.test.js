@@ -548,3 +548,29 @@ describe('editing scheduled allocation days', () => {
       .toEqual([`2026-12-${day}`]);
   });
 });
+
+it.each(['operating', 'sinking'])('refreshes the %s register after historical edits without rewriting funding', async fundType => {
+  const item = repository.create(fund({ fundType, createdOn: '2026-08-03', initialBalanceCents: 20000,
+    allocationCents: 20000, rolloverMode: 'full', tagIds: [1], matchMode: 'all' }));
+  const purchase = { accountKey: item.accountKey, categoryId: 10, tagIds: [1], transactionId: 1,
+    type: 'pending', date: '2026-08-04', amount: -150 };
+  let rows = [purchase];
+  const service = new OperationalFundService(repository, { getTransactions: async start => rows.filter(t => t.date >= start) });
+  const balance = async (day = '2026-08-18') => (await service.getProjection(item.accountKey, day, day)).currentReservedCents;
+  expect(await balance('2026-08-04')).toBe(5000);
+  expect(await balance()).toBe(45000);
+  repository.update(item.id, { allocationCents: 30000 });
+  rows = [{ ...purchase, type: 'actual', transactionId: 2, amount: -120 }];
+  expect(await balance()).toBe(48000);
+  rows[0].tagIds = [];
+  expect(await balance()).toBe(60000);
+  rows = [{ ...purchase, amount: -80 }, { ...purchase, transactionId: 3, categoryId: 11, amount: -70 }];
+  expect(await balance()).toBe(52000);
+  rows[0].date = '2026-08-12';
+  expect(await balance()).toBe(52000);
+  expect(repository.getAllocationHistory(item.id)[1].carryInCents).toBe(20000);
+  rows = [];
+  expect(await balance()).toBe(60000);
+  expect(await balance('2026-08-24')).toBe(90000);
+  expect(repository.getAllocationHistory(item.id).map(r => r.allocationCents)).toEqual([30000, 20000, 20000, 20000]);
+});

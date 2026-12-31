@@ -79,10 +79,15 @@ export class OperationalFundService {
     const checkpoints = new Map();
     const transactionStart = earliest(funds.map(fund => {
       let checkpoint = this.repository.getCurrentState(fund.id);
+      // A checkpoint cannot detect a deletion, split or category/tag change in
+      // Lunch Money. Replay recorded funding against the refreshed register.
+      const oldest = fund.recordedAllocationHistory.at(-1);
+      const replayRecorded = oldest && fund.allocationMode === 'scheduled'
+        && fund.periodType !== 'all-time' && oldest.periodStart <= anchorDate;
       // Rebuild dated adjustments and manual spending from opening. The schedule
       // activation date prevents that replay from inventing earlier contributions.
       if (((!checkpoint && fund.scheduleDays?.length) || fund.adjustments?.length || fund.scheduleStartedOn || fund.removedAllocationPeriods?.length || fund.includePriorSpending) && fund.periodType !== 'all-time') {
-        const firstRecorded = fund.recordedAllocationHistory.at(-1);
+        const firstRecorded = oldest;
         const replayStart = fund.includePriorSpending
           ? fund.fundType === 'sinking' && (fund.scheduleStartedOn || fund.adjustments?.length)
             ? fund.createdOn
@@ -94,6 +99,8 @@ export class OperationalFundService {
         checkpoint = { periodStart: opening.start,
           allocationCents: (fund.fundType === 'sinking' ? originalOpening?.allocationCents : recordedOpening?.allocationCents) ?? (fund.fundType === 'sinking' ? fund.initialBalanceCents : fund.allocationCents),
           carryInCents: fund.fundType === 'operating' ? recordedOpening?.carryInCents || 0 : 0 };
+      } else if (replayRecorded) {
+        checkpoint = oldest;
       }
       if (checkpoint) checkpoints.set(fund.id, checkpoint);
       fund.historicalSpendingPeriodStart = checkpoint?.periodStart || getPeriodForDate(fund, anchorDate).start;
