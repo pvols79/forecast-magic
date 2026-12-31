@@ -25,3 +25,38 @@ describe('account-wide allocation history', () => {
     expect(rows[2]).toMatchObject({ parentName: 'Birthdays', fundName: 'Jacob', removed: true, amount: 100 });
   });
 });
+
+it.each([
+  ['full', 30000],
+  ['capped', 27500],
+  ['none', 20000],
+])('replays register corrections through two completed weeks with %s rollover', async (rolloverMode, expected) => {
+  const accountKey = 'plaid:1';
+  const fund = { id: 1, name: 'Dining Out', accountKey, active: true, createdOn: '2026-08-03',
+    fundType: 'operating', allocationMode: 'scheduled', allocationCents: 20000, categoryIds: [10],
+    excludedTransactionIds: [], periodType: 'weekly', weeklyStartDay: 1, rolloverMode, rolloverCapCents: 7500 };
+  const history = ['17', '10', '03'].map(day => ({
+    periodStart: '2026-08-' + day, allocationCents: 20000, carryInCents: 0,
+  }));
+  const rows = [
+    { date: '2026-08-04', amount: -150 },
+    { date: '2026-08-05', amount: -50 },
+    { date: '2026-08-11', amount: -150 },
+  ].map((row, id) => ({ ...row, accountKey, transactionId: id + 1, categoryId: 10, type: 'actual' }));
+  const repository = { listByAccount: () => [fund], getAllocationHistory: () => history,
+    getCurrentState: () => ({ ...history[0], carryInCents: rolloverMode === 'none' ? 0 : 5000 }),
+    saveAllocationHistory() {}, saveCurrentState() {} };
+  const service = new OperationalFundService(repository, {
+    getTransactions: async start => rows.filter(row => row.date >= start),
+  });
+  const project = () => service.getProjection(accountKey, '2026-08-18', '2026-08-24');
+  fund.excludedTransactionIds = ['2'];
+  const corrected = await project();
+  expect(corrected.currentReservedCents).toBe(expected);
+  expect(corrected.days.at(-1).totalReservedCents).toBe(expected + 20000);
+  fund.excludedTransactionIds = [];
+  rows[1].categoryId = 11;
+  expect((await project()).currentReservedCents).toBe(expected);
+  rows[1].categoryId = 10;
+  expect((await project()).currentReservedCents).toBe(rolloverMode === 'none' ? 20000 : 25000);
+});
