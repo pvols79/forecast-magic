@@ -168,10 +168,12 @@ it('requires a scoped grant and a separate owner confirmation for each MCP check
   expect(tools).not.toContain('record_verified_clearance');
   const accountKey = 'plaid:1';
   const startDate = '2025-03-01';
+  const verifiedFuture = [{ id: '8', date: '2025-03-03', cents: 525, alreadyIncluded: true,
+    bankStatus: 'pending', evidence: '<script>Bank fixture</script>' }];
   const propose = async () => {
     const result = await rpc('tools/call', { name: 'record_forecast_validation', arguments: {
       accountKey, startDate, verifiedAt: '2025-03-02T12:00:00Z', workingBalanceCents: 12345,
-      included: [{ id: '7', cents: -100 }], confirmedReconciled: true, reason: '<script>untrusted</script>' } });
+      included: [{ id: '7', cents: -100 }], verifiedFuture, confirmedReconciled: true, reason: '<script>untrusted</script>' } });
     expect(result.structuredContent.result.saved).toBe(false);
     return new URL(result.structuredContent.result.reviewUrl).pathname;
   };
@@ -182,6 +184,9 @@ it('requires a scoped grant and a separate owner confirmation for each MCP check
   expect((await post(path, save, owner.cookie, 'https://other.example')).status).toBe(403);
   const review = await (await get(path, owner.cookie)).text();
   expect(review).toContain('123.45');
+  expect(review).toContain('net 5.25');
+  expect(review).toContain('LM #8');
+  expect(review).toContain('&lt;script&gt;Bank fixture&lt;/script&gt;');
   expect(review).toContain('&lt;script&gt;');
   const db = getDatabase();
   const history = () => db.prepare('SELECT approved_by,oauth_grant_id FROM forecast_validations').all();
@@ -189,12 +194,13 @@ it('requires a scoped grant and a separate owner confirmation for each MCP check
   const lm = vi.spyOn(LunchMoneyService.prototype, 'getTransactions').mockResolvedValue([]);
   expect((await post(await propose(), save, owner.cookie)).status).toBe(409);
   expect(history()).toHaveLength(0);
-  lm.mockResolvedValue([{ accountKey, date: startDate, transactionId: 7, amount: -1 }]);
+  lm.mockResolvedValue([{ accountKey, date: startDate, transactionId: 7, amount: -1 },
+    { accountKey, date: '2025-03-03', transactionId: 8, amount: 5.25 }]);
   expect((await post(path, save, owner.cookie)).status).toBe(200);
   expect((await post(path, save, owner.cookie)).status).toBe(410);
   const readback = await rpc('tools/call', { name: 'get_forecast_validation', arguments: { accountKey } });
   expect(readback.structuredContent.result).toMatchObject({
-    workingBalanceCents: 12345, verifiedAt: '2025-03-02T12:00:00Z', baselineDay: '2025-03-02',
+    workingBalanceCents: 12345, verifiedAt: '2025-03-02T12:00:00Z', baselineDay: '2025-03-02', verifiedFuture, verifiedFutureNetCents: 525,
     savedAt: expect.any(String), reason: '<script>untrusted</script>',
   });
   expect(history()).toEqual([{ approved_by: 'owner', oauth_grant_id: expect.any(String) }]);

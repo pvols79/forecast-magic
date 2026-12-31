@@ -142,10 +142,13 @@ it('saves a validation via write MCP and verifies it via both servers', async ()
     runMigrations();
     const input = { accountKey: 'plaid:42', verifiedAt: new Date().toISOString(),
       startDate: new Date().toISOString().slice(0,10), included: [['1', -4000]],
+      verifiedFuture: [{ id: '2', cents: -1234, date: new Date(Date.now() + 86400000).toISOString().slice(0,10),
+        alreadyIncluded: true, bankStatus: 'pending', evidence: 'Synthetic pending statement' }],
       confirmedReconciled: true, workingBalanceCents: 2063652, reason: 'Test evidence' };
     for (const [index, server] of [createFinancialAuditWriteMcpServer({ lunchMoney: {
       settingsRepository: { get: () => 'UTC' },
-      getTransactions: async () => [{ accountKey: input.accountKey, transactionId: 1, date: input.startDate, amount: -40 }],
+      getTransactions: async () => [{ accountKey: input.accountKey, transactionId: 1, date: input.startDate, amount: -40 },
+        { accountKey: input.accountKey, transactionId: 2, date: input.verifiedFuture[0].date, amount: -12.34 }],
     } }), createFinancialAuditMcpServer()].entries()) {
       const client = new Client({ name: 'verification', version: '1' });
       const [a,b] = InMemoryTransport.createLinkedPair();
@@ -153,12 +156,15 @@ it('saves a validation via write MCP and verifies it via both servers', async ()
       await Promise.all([server.connect(b), client.connect(a)]);
       const write = { name: 'record_forecast_validation', arguments: input };
       if (!index) {
+        const invalid = await client.callTool({ ...write, arguments: { ...input,
+          verifiedFuture: [{ ...input.verifiedFuture[0], alreadyIncluded: false }] } });
+        expect(invalid.isError).toBe(true);
         const first = await client.callTool(write);
         expect(first.structuredContent.result.affectsBalance).toBe(true);
         expect((await client.callTool(write)).structuredContent).toEqual(first.structuredContent);
       } else expect((await client.listTools()).tools.map(t => t.name)).not.toContain(write.name);
       const read = await client.callTool({ name: 'get_forecast_validation', arguments: { accountKey: input.accountKey } });
-      expect(read.structuredContent.result).toMatchObject({ verifiedAt: input.verifiedAt, workingBalanceCents: 2063652 });
+      expect(read.structuredContent.result).toMatchObject({ verifiedAt: input.verifiedAt, workingBalanceCents: 2063652, verifiedFuture: input.verifiedFuture, verifiedFutureNetCents: -1234 });
     }
   } finally { closeDatabase(); }
 });

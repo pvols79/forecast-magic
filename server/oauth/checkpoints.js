@@ -9,12 +9,17 @@ const balance = cents => (cents / 100).toLocaleString('en-US', {
 });
 
 function review(input) {
-  const { accountKey, workingBalanceCents, startDate, verifiedAt, included, reason } = input;
+  const { accountKey, workingBalanceCents, startDate, verifiedAt, included, verifiedFuture = [], reason } = input;
   return page('Review working balance', `
     <p>Account <strong>${escape(accountKey)}</strong></p>
     <h2>${balance(workingBalanceCents)} (${workingBalanceCents} cents)</h2>
     <p>From ${escape(startDate)} through ${escape(verifiedAt)}</p>
     <p>Proposed reconciliation note</p><blockquote>${escape(reason)}</blockquote>
+    ${verifiedFuture.length ? `<h3>Future LM entries already included · net ${balance(verifiedFuture.reduce((n,r) => n + r.cents, 0))}</h3>
+    <p>Included once in the proposed balance. Check each against independent bank evidence.</p>
+    ${verifiedFuture.map(r => `<p>LM #${escape(r.id)} · ${escape(r.date)} · ${balance(r.cents)} · ${escape(r.bankStatus)}<br>${escape(r.evidence)}</p>`).join('')}` : ''}
+    ${input.resolvedFuture?.length ? '<h3>Prior exceptions resolved in this new balance</h3>' +
+      input.resolvedFuture.map(r => `<p>LM #${escape(r.id)} · ${escape(r.outcome)} ${r.replacementId ? 'by #' + escape(r.replacementId) : ''}<br>${escape(r.evidence)}</p>`).join('') : ''}
     <details><summary>${included.length} transactions · ID and signed amount</summary>
     ${included.map(([id, cents]) => escape(id) + ' · ' + balance(cents)).join('<br>')}</details>
     <p>Confirm only if you reconciled this account. Saving checks the live Lunch Money register

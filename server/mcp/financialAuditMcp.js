@@ -60,6 +60,15 @@ const queryFields = {
 
 const checkpointSchema = z.object({ accountKey: z.string().regex(/^plaid:\d+$/),
       startDate: z.string().date(), included: z.array(z.tuple([z.string().regex(/^\d+$/), z.number().int().safe()])).min(1),
+      resolvedFuture: z.array(z.object({
+        id: z.string().regex(/^\d+$/), outcome: z.enum(['reversed', 'replaced']),
+        replacementId: z.string().regex(/^\d+$/).optional(), evidence: z.string().trim().min(1).max(500),
+      }).strict()).max(500).optional().describe('Resolve a missing prior verifiedFuture ID only with new bank evidence. For replaced, supply the new included ID. For reversed, omit replacementId. Submit newly reconciled working cash, never an extra adjustment.'),
+      verifiedFuture: z.array(z.object({
+        id: z.string().regex(/^\d+$/), date: z.string().date(), cents: z.number().int().safe().refine(n => n !== 0),
+        alreadyIncluded: z.literal(true), bankStatus: z.enum(['pending', 'posted']),
+        evidence: z.string().trim().min(1).max(500),
+      }).strict()).max(500).optional().describe('Separate bank-confirmed LM rows dated after the local evidence day (up to 366 days). Supply signed cents, LM date, bank status and evidence locator. Already included once in workingBalanceCents.'),
       verifiedAt: z.string().datetime({ offset: true }), workingBalanceCents: z.number().int().safe(),
       reason: z.string().trim().min(1).max(4000), confirmedReconciled: z.literal(true) });
 
@@ -77,7 +86,7 @@ export const createFinancialAuditMcpServer = ({
 
   if (proposeCheckpoint) server.registerTool('record_forecast_validation', {
     title: 'Request verified balance approval',
-    description: 'After successful reconciliation, propose a local forecast opening before fund reservations. Include all LM transaction IDs with signed integer cents from startDate through the evidence day, including split children and outstanding commitments. Return the review URL to the user. Nothing is saved until the admin confirms in Forecast Magic. Read back with get_forecast_validation before claiming success.',
+    description: 'After successful reconciliation, propose a local forecast opening before fund reservations. Include all LM transaction IDs with signed integer cents from startDate through the evidence day, including split children and outstanding commitments. Use verifiedFuture separately for bank-confirmed future LM rows already reflected in working cash. Return the review URL to the user. Nothing is saved until the admin confirms in Forecast Magic. Read back with get_forecast_validation before claiming success.',
     inputSchema: checkpointSchema.extend({
       included: z.array(z.object({ id: z.string().regex(/^\d+$/), cents: z.number().int().safe() })).min(1),
     }),
@@ -87,7 +96,7 @@ export const createFinancialAuditMcpServer = ({
   })));
 
   server.registerTool('get_forecast_validation', {
-    description: 'Read the latest independently reconciled working-balance checkpoint. A baselineDay identifies a saved forecast baseline.',
+    description: 'Read the latest independently reconciled working-balance checkpoint. Check baselineDay, verifiedFuture entries and verifiedFutureNetCents against bank evidence.',
     inputSchema: accountSchema, annotations: readOnlyAnnotations,
   }, ({ accountKey }) => result(getForecastValidation(accountKey)));
 
@@ -229,12 +238,12 @@ export const createFinancialAuditWriteMcpServer = ({ lunchMoney = new LunchMoney
     instructions: 'Only record or revoke a verified clearance when explicitly requested by the user. Verify fresh LM identity and bank evidence. Never clear recent import delays automatically. These operations change local audit settlement only. Only save a forecast baseline after successful authorized reconciliation. LM stays unchanged.',
   });
   server.registerTool('record_forecast_validation', {
-    description: 'Establish the forecast opening from a passed bank reconciliation before fund reservations. Include all LM [string ID, signed integer cents] pairs from startDate through the evidence day including individual split children and outstanding commitments. Exclude future dates. Server checks the live register.',
+    description: 'Establish the forecast opening from a passed bank reconciliation before fund reservations. Include all LM [string ID, signed integer cents] pairs from startDate through the evidence day including individual split children and outstanding commitments. Use verifiedFuture separately for bank-confirmed future LM rows already reflected in working cash. Server checks the live register.',
     inputSchema: checkpointSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   }, async input => result(await captureBaseline(input, lunchMoney)));
   server.registerTool('get_forecast_validation', {
-    description: 'Read back the saved balance validation. This does not alter the forecast balance.',
+    description: 'Read back the saved balance validation including verifiedFuture and verifiedFutureNetCents. This does not alter the forecast balance.',
     inputSchema: accountSchema, annotations: readOnlyAnnotations,
   }, ({ accountKey }) => result(getForecastValidation(accountKey)));
   server.registerTool('list_verified_clearances', {
