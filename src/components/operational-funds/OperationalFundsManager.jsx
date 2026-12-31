@@ -1,3 +1,4 @@
+import { registerView } from './registerView';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert, AlertIcon, Badge, Box, Button, Drawer, DrawerBody, DrawerCloseButton,
@@ -51,6 +52,8 @@ const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged })
   const [register, setRegister] = useState([]);
   const [showArchived, setShowArchived] = useState(false);
   const [scope, setScope] = useState('period');
+  const [query, setQuery] = useState('');
+  const [kind, setKind] = useState('all');
   const [childFilter, setChildFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [registerLoading, setRegisterLoading] = useState(false);
@@ -76,6 +79,7 @@ const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged })
   const groups = useMemo(() => fundGroups(funds, showArchived), [funds, showArchived]);
   const selected = groups.flatMap(g => [g.root, ...g.children]).find(f => f.id === selectedId) || groups[0]?.root;
   const activeId = selected?.id;
+  useEffect(() => { setQuery(''); setKind('all'); }, [activeId, accountKey, showArchived]);
   const entries = useMemo(() => showArchived ? [] : schedule?.forFund(activeId), [showArchived, schedule, activeId]);
   const select = (id, own = false) => {
     setSelectedId(id);
@@ -156,7 +160,8 @@ const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged })
     } catch (err) { setError(getApiErrorMessage(err)); }
     finally { setSaving(false); }
   };
-  const rows = register.filter(row => (!childFilter || String(row.fundId) === childFilter) && (scope === 'all' || !state?.periodStart || row.date >= state.periodStart));
+  const period = childFilter ? states.get(Number(childFilter)) ?? state : state;
+  const rows = registerView(register, period, { childFilter, scope, query, kind });
   return (<>
     <Box bg={bg} borderRadius="md" borderWidth="1px" p={{ base: 3, lg: 5 }}>
       <HStack justify="space-between" flexWrap="wrap" gap={2} mb={3}>
@@ -188,16 +193,33 @@ const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged })
               <TabPanels>
                 <TabPanel px={0}><FundOverview fund={selected} state={state} members={members} states={states} entries={entries} onSelect={select} /></TabPanel>
                 <TabPanel px={0}>
-            <Text fontSize="xs" mb={2}>{state?.periodEnd ? state.periodStart + ' – ' + state.periodEnd : 'Since ' + selected.createdOn}</Text>
+            {scope === 'period' && period?.periodStart && <Text fontSize="xs" mb={2}>{period.periodEnd ? period.periodStart + ' – ' + period.periodEnd : 'Since ' + period.periodStart}</Text>}
             <HStack justify="space-between" mb={3} flexWrap="wrap" gap={2}><Heading size="sm">Activity register</Heading><HStack flexWrap="wrap" maxW="100%"><Select aria-label="Register period" size="sm" value={scope} onChange={event => setScope(event.target.value)}><option value="period">Current period</option><option value="all">{selected.includePriorSpending ? 'All matching history' : 'Since fund creation'}</option></Select>{children.length > 0 && <Select aria-label="Register sub-fund" size="sm" value={childFilter} onChange={event => setChildFilter(event.target.value)}><option value="">Entire fund</option>{members.map(member => <option key={member.id} value={member.id}>{member.id === activeId ? 'Unassigned' : member.name}</option>)}</Select>}</HStack></HStack>
             <Text fontSize="sm" color="gray.500" mb={3}>{selected.includePriorSpending ? 'Earlier matching category/tag activity is included in this fund’s balance. ' : 'Activity before fund creation is not included. Change this in Fund settings if needed. '}Funding, adjustments, spending, deposits, and refunds. Adjustments only change reserved money; they do not create bank transactions.</Text>
-            {registerLoading ? <Spinner /> : !rows.length ? <Text color="gray.500">No activity in this period.</Text> : <Box maxH="45vh" overflow="auto">
+            <HStack mb={2} flexWrap="wrap">
+              <Input size="sm" flex="1" minW="140px" aria-label="Search register" placeholder="Payee, date or ID" value={query} onChange={event => setQuery(event.target.value)} />
+              <Select size="sm" w="auto" aria-label="Activity type" value={kind} onChange={event => setKind(event.target.value)}>
+                <option value="all">All activity</option>
+                <option value="spending">Spending</option>
+                <option value="inflows">Deposits and refunds</option>
+                <option value="pending">Pending</option>
+                <option value="funding">Fund changes</option>
+                <option value="excluded">Excluded or removed</option>
+              </Select>
+              {(query || kind !== 'all') && <Button size="xs" onClick={() => { setQuery(''); setKind('all'); }}>Clear filters</Button>}
+            </HStack>
+            {registerLoading ? <Spinner /> : !rows.length ? <Text color="gray.500">No matching activity.</Text> : <Box maxH="45vh" overflow="auto">
               {rows.map(row => <Box key={row.fundId + ':' + row.transactionId} borderBottomWidth="1px" py={3}>
                 <Text fontSize="xs">{row.date} · {row.subFundName}</Text>
                 <HStack justify="space-between" fontSize="sm">
                   <Text overflowWrap="anywhere">{row.description}</Text>
                   <Text fontWeight="bold" textDecoration={row.removed || row.excluded ? 'line-through' : undefined}>{formatCurrency(row.amount)}</Text>
                 </HStack>
+                {row.impact && <Text fontSize="xs" mt={1}>
+                  {row.amount < 0 ? 'Covered ' + money(row.impact.coveredCents) : 'Restored ' + money(row.impact.restoredCents)}
+                  {row.impact.overBudgetCents > 0 && ' · Above reserve ' + money(row.impact.overBudgetCents)}
+                  {' · Remaining after ' + money(row.impact.remainingAfterCents)}
+                </Text>}
                 <HStack justify="space-between" mt={1}>
                   <Badge>{row.removed ? 'Removed' : row.excluded ? 'Excluded' : row.type}</Badge>
                   {!selected.archivedAt && !funds.find(fund => fund.id === row.fundId)?.archivedAt && row.type === 'allocation' && !row.removed && <Button size="xs" colorScheme="red" variant="outline" isDisabled={saving} onClick={() => removeAllocation(row)}>Remove allocation</Button>}{!selected.archivedAt && !funds.find(fund => fund.id === row.fundId)?.archivedAt && ['actual', 'pending'].includes(row.type) && <Button size="xs" onClick={() => toggleExclusion(row)}>{row.excluded ? 'Re-include' : 'Exclude'}</Button>}

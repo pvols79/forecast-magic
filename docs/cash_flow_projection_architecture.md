@@ -52,7 +52,9 @@ availableBalance = ledgerBalance - reservedOperationalFunds
 
 The existing chart displays only `availableBalance`. Admin receives the latest actual Lunch Money account balance separately; there is no second chart line.
 
-Fund Allocation state and boundary annotations are passed directly to chart tooltips. They are never added to `keyEvents`, so the recurring carousel remains focused on financial events.
+The chart and Forecast Detail show scheduled operating holds. Future discretionary spending is unknown, so the chart omits hypothetical operating carry and opening balances. A $200 weekly commitment reduces projected availability by $200 each week before other activity, even with an $800 fund maximum. Actual unused funds are carried or released at period close. Savings openings show projected carry plus new funding. Only the new funding is charged again.
+
+The Activity register shows coverage and remaining amounts for matching current-period transactions. Historical rows without a matching current calculation retain their original amounts. Filters only change the visible rows.
 
 ## Account Identity
 
@@ -67,7 +69,7 @@ Funds store the same `account_key`. The backend and both projection layers filte
 
 SQLite stores settings, Funds, category mappings, exclusions, and one current-period checkpoint per Fund. Repository classes isolate SQL from business logic.
 
-The checkpoint is overwritten as periods advance. Completed Fund periods and copies of Lunch Money transactions are not retained. Its only purpose is carrying the minimum rollover state into the current period.
+The checkpoint advances as periods close. Recorded funding, rollover policies and carryover resets allow the engine to recalculate the current reservation against refreshed Lunch Money activity.
 
 Versioned SQL migrations run at server startup. In Docker, `/data/app.db` must be backed by a volume.
 

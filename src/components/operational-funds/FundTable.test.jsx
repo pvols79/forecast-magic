@@ -59,3 +59,16 @@ it('renders the account and parent totals, unassigned share and exact next alloc
   for (const text of ['$1,250.00', '$225.00', 'Unassigned', 'Christmas / Gifts', 'Jan 5, 2027', '+$150.00']) expect(html).toContain(text);
   expect(html).not.toContain('+$175.00');
 });
+
+it('separates the actual operating reserve from the next scheduled hold', () => {
+  const fund = { id: 5, name: 'Dining', fundType: 'operating' };
+  const state = { periodStart: '2026-12-27', periodEnd: '2027-01-02', allocationCents: 20000,
+    carryInCents: 54957, remainingCents: 65984 };
+  const entries = [{ date: '2027-01-03', name: 'Dining', owner: 5, allocationCents: 20000,
+    carryInCents: 60000, resultingRemainingCents: 80000 }];
+  const html = renderToStaticMarkup(<ChakraProvider>
+    <FundOverview fund={fund} state={state} members={[fund]} entries={entries} />
+  </ChakraProvider>);
+  for (const text of ['$549.57', '-$89.73', '$659.84', '+$200.00']) expect(html).toContain(text);
+  expect(html).not.toContain('$800.00');
+});

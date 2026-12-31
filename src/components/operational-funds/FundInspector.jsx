@@ -17,6 +17,14 @@ export function FundOverview({ fund, state, members, states, entries, onSelect }
   }));
   const colors = ['gray.400','blue.500','teal.500','purple.400','orange.400'];
   return <VStack align="stretch" spacing={3}>
+    {fund.fundType === 'operating' && !fund.archivedAt && state?.periodStart && <>
+      <Heading size="sm">Current period{members.length > 1 ? ' · Unassigned' : ''}</Heading>
+      <Text fontSize="xs">{dateText(state.periodStart)} – {dateText(state.periodEnd)}</Text>
+      <Line label="Carried in" value={money(state.carryInCents)} />
+      <Line label="Period funding" value={money(state.allocationCents)} />
+      <Line label="Net change from activity" value={money(own - state.carryInCents - state.allocationCents)} />
+      <Line label="Still reserved" value={money(own)} />
+    </>}
     {members.length > 1 && <>
       <HStack borderRadius="full" overflow="hidden" spacing={0} bg="gray.200" h="10px">
         {parts.map(({member, amount}, i) => <Box key={member.id} h="full" bg={colors[i % colors.length]} w={((amount || 0) / (state?.remainingCents || 1) * 100) + '%'} />)}
@@ -34,10 +42,11 @@ export function FundOverview({ fund, state, members, states, entries, onSelect }
     {!fund.archivedAt && <VStack align="stretch" bg={note} rounded="md" p={4}>
       {due ? <>
         <Heading size="sm">Next allocation · {dateText(due.date)}</Heading>
-        {members.length === 1 && <Line label="Carried forward" value={money(due.rows[0].carryInCents)} />}
+        {members.length === 1 && fund.fundType !== 'operating' && <Line label="Projected carry" value={money(due.rows[0].carryInCents)} />}
         {due.rows.map(row => <Line key={row.owner} label={source(row)} value={'+' + money(row.allocationCents)} />)}
+        {fund.fundType === 'operating' && <Text fontSize="sm">The forecast reserves each scheduled hold in full. Unused money is carried or released when the period closes.</Text>}
         <Line label="Available cash impact" value={'−' + money(due.amount)} />
-        {members.length === 1 && <Line label="Period opening" value={money(due.rows[0].resultingRemainingCents)} />}
+        {members.length === 1 && fund.fundType !== 'operating' && <Line label="Projected opening" value={money(due.rows[0].resultingRemainingCents)} />}
       </> : <Text fontSize="sm">{entries ? 'No upcoming allocation in the projected period.' : 'Allocation forecast unavailable.'}</Text>}
     </VStack>}
   </VStack>;
