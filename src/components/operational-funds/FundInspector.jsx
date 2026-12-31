@@ -1,3 +1,4 @@
+import { fundMaximum } from './fundFormState';
 import { Badge, Box, Button, Heading, HStack, Progress, Text, VStack, useColorModeValue } from '@chakra-ui/react';
 import { allocationStatus } from '../../forecastDetail';
 import { dateText, money, source } from './FundTable';
@@ -51,7 +52,10 @@ export function FundFunding({ fund, state, entries, categories, tags, schedule }
     {fund.fundType !== 'operating' && <Line label="Opening balance" value={money(fund.fundType === 'sinking' ? fund.initialBalanceCents : fund.allocationCents)} />}
     <Line label="Contribution" value={fund.allocationMode === 'scheduled' ? money(fund.allocationCents) + ' · ' + fund.periodType : 'Manual'} />
     {fund.allocationMode === 'scheduled' && <Line label="Last eligible date" value={fund.allocationEndDate || 'No end date'} />}
-    {fund.fundType === 'operating' && <Line label="Rollover" value={fund.rolloverMode === 'capped' ? 'Up to ' + money(fund.rolloverCapCents) : fund.rolloverMode} />}
+    {fund.fundType === 'operating' && <Line label="Carry over" value={fund.rolloverMode === 'none' ? 'Off'
+      : fundMaximum(fund) != null ? 'Maximum fund balance ' + money(fundMaximum(fund)) : 'Unlimited'} />}
+    {fund.fundType === 'operating' && fund.rolloverMode !== 'none' && fund.accumulationCapCents != null &&
+      <Line label="Existing growth limit per period" value={money(fund.accumulationCapCents)} />}
     <Line label="Categories" value={names(fund.categoryIds, categories)} />
     <Line label="Tags" value={names(fund.tagIds, tags)} />
     {!!fund.categoryIds?.length && !!fund.tagIds?.length && <Line label="Match" value={fund.matchMode === 'all' ? 'Category and tag' : 'Category or tag'} />}

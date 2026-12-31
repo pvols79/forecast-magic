@@ -15,7 +15,7 @@ export const isOpeningFundAllocation = (fund, allocation) => fundTypeFor(fund) =
 
 const isMappedTransaction = (fund, transaction, startDate, endDate, anchorDate) => {
   if (transaction.accountKey !== fund.accountKey) return false;
-  if (fundTypeFor(fund) === 'sinking' && getFundSpendingStart(fund) && transaction.date < getFundSpendingStart(fund)) return false;
+  if (getFundSpendingStart(fund) && transaction.date < getFundSpendingStart(fund)) return false;
   if (!matchesFundSelectors(fund, transaction)) return false;
   if (transaction.amount === 0) return false;
   if (transaction.date < startDate || transaction.date > endDate) return false;
@@ -50,6 +50,26 @@ export const getRolloverCarry = (remainingCents, mode, capCents) => {
   return 0;
 };
 
+// A single spendable balance. Limit only growth above the carry that
+// entered this period, then leave room for the actual next allocation.
+const nextFunding = (fund, state, date, anchorDate) => {
+  if (fundTypeFor(fund) === 'sinking') {
+    const carryInCents = state.remainingCents;
+    return { carryInCents, allocationCents: contributionForBoundary(fund, carryInCents, date, anchorDate) };
+  }
+  const allocationCents = contributionForBoundary(fund, 0, date, anchorDate);
+  const recorded = date <= anchorDate && fund.recordedAllocationHistory?.find(row => row.periodStart === date);
+  const policy = recorded?.rolloverPolicy ?? fund;
+  let carryInCents = getRolloverCarry(state.remainingCents, policy.rolloverMode, policy.rolloverCapCents);
+  if (policy.accumulationCapCents != null) {
+    carryInCents = Math.min(carryInCents, state.carryInCents + policy.accumulationCapCents);
+  }
+  if (policy.openingCapCents != null) {
+    carryInCents = Math.min(carryInCents, Math.max(0, policy.openingCapCents - allocationCents));
+  }
+  return { carryInCents, allocationCents };
+};
+
 const annotateTransactions = (transactions, startingCents) => {
   let balanceCents = startingCents;
   let remainingCents = Math.max(0, balanceCents);
@@ -82,6 +102,12 @@ const annotateTransactions = (transactions, startingCents) => {
 };
 
 const stateForPeriod = (fund, period, allocationCents, carryInCents, transactions, throughDate, anchorDate) => {
+  // Discard incoming carry even if older transactions change later. Reapply
+  // all of this period's activity to its own allocation exactly once.
+  if (fundTypeFor(fund) === 'operating' && fund.carryoverResets?.some(reset =>
+    reset.periodStart === period.start && reset.resetOn <= throughDate)) {
+    carryInCents = 0;
+  }
   const periodTransactions = [
     ...transactionsForPeriod(fund, transactions, period, throughDate, anchorDate),
     ...(fund.adjustments || []).filter(entry => entry.date >= (fund.includePriorSpending && period.start === fund.historicalSpendingPeriodStart ? (fund.createdOn < period.start ? fund.createdOn : period.start) : period.start) && entry.date <= throughDate).map(entry => ({
@@ -159,7 +185,18 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
     ));
   }
 
-  let period = getPeriodForDate(fund, checkpoint.periodStart);
+  // Preserve recorded boundaries even after a schedule edit. Never
+  // manufacture extra contributions between two recorded openings.
+  const starts = (fund.recordedAllocationHistory || []).map(row => row.periodStart)
+    .filter(start => start >= checkpoint.periodStart && start <= currentPeriod.start).sort();
+  const following = new Map(starts.slice(1).map((start, i) => [starts[i], start]));
+  const replayPeriod = start => {
+    const nextStart = following.get(start);
+    if (nextStart) return { start, nextStart, end: addDays(nextStart, -1) };
+    const scheduled = getPeriodForDate(fund, start);
+    return { ...scheduled, start };
+  };
+  let period = replayPeriod(checkpoint.periodStart);
   let state = stateForPeriod(
     fund,
     period,
@@ -175,11 +212,8 @@ export const calculateCurrentFundState = (fund, checkpoint, transactions, anchor
   recordPeriod(state);
 
   while (period.start < currentPeriod.start) {
-    const carryInCents = fundTypeFor(fund) === 'sinking'
-      ? state.remainingCents
-      : getRolloverCarry(state.remainingCents, fund.rolloverMode, fund.rolloverCapCents);
-    period = getPeriodForDate(fund, period.nextStart);
-    const allocationCents = contributionForBoundary(fund, carryInCents, period.start, anchorDate);
+    period = replayPeriod(period.nextStart);
+    const { carryInCents, allocationCents } = nextFunding(fund, state, period.start, anchorDate);
     state = stateForPeriod(
       fund,
       period,
@@ -228,16 +262,22 @@ const publicFundState = (fund, state) => ({
 
 export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transactions = [], accountKey, anchorDate, endDate }) => {
   const activeFunds = funds.filter(fund => fund.active && (!accountKey || fund.accountKey === accountKey));
+  // Avoid scanning the entire historical register per fund per future day.
+  const futureByDate = new Map();
+  const starts = new Map(activeFunds.map(fund => [fund.id, fund.includePriorSpending
+    ? getFundSpendingStart(fund)
+    : checkpoints.get(fund.id)?.periodStart || getPeriodForDate(fund, anchorDate).start]));
   // A category on one fund and a tag on another can collide even when each
   // selector has a unique owner. Never silently draw down two reservations.
   for (const transaction of transactions) {
+    if (transaction.date > anchorDate && transaction.date <= endDate) {
+      if (!futureByDate.has(transaction.date)) futureByDate.set(transaction.date, []);
+      futureByDate.get(transaction.date).push(transaction);
+    }
     const matches = activeFunds.filter(fund => {
       if (fund.excludedTransactionIds?.includes(String(transaction.transactionId))) return false;
       if (transaction.date > anchorDate) return transaction.date <= endDate && isFutureMappedTransaction(fund, transaction, transaction.date);
-      const period = getPeriodForDate(fund, anchorDate);
-      const start = fund.includePriorSpending ? getFundSpendingStart(fund)
-        : checkpoints.get(fund.id)?.periodStart || period.start;
-      return isMappedTransaction(fund, transaction, start, anchorDate, anchorDate);
+      return isMappedTransaction(fund, transaction, starts.get(fund.id), anchorDate, anchorDate);
     });
     if (matches.length > 1) {
       const error = new Error(`Transaction ${transaction.transactionId || transaction.id} (${transaction.date}, ${transaction.description || 'transaction'}) matches more than one fund: ${matches.map(fund => fund.name).join(', ')}. Change the category/tag rules or exclude it from all but one fund.`);
@@ -268,10 +308,8 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
         let fundState = runningFunds.get(fund.id);
         if (fundState.nextPeriodStart === date) {
           const previousRemainingCents = fundState.remainingCents;
-          const carryInCents = fundTypeFor(fund) === 'sinking'
-            ? previousRemainingCents
-            : getRolloverCarry(previousRemainingCents, fund.rolloverMode, fund.rolloverCapCents);
-          const allocationCents = contributionForBoundary(fund, carryInCents, date, anchorDate);
+          const { carryInCents, allocationCents } = nextFunding(fund, fundState, date, anchorDate);
+          // Never credit hypothetical savings against future planned spending.
           const resultingRemainingCents = allocationCents + carryInCents;
           const projectedReserveCents = fundState.projectedReserveCents + allocationCents;
           const period = getPeriodForDate(fund, date);
@@ -297,7 +335,7 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
           };
         }
 
-        const todaysTransactions = transactions.filter(transaction => isFutureMappedTransaction(fund, transaction, date));
+        const todaysTransactions = (futureByDate.get(date) || []).filter(transaction => isFutureMappedTransaction(fund, transaction, date));
         const drawdown = annotateTransactions(todaysTransactions, fundState.balanceCents);
         const spendingCents = drawdown.annotated.reduce((sum, transaction) => sum + transaction.spendingCents, 0);
         const refundCents = drawdown.annotated.reduce((sum, transaction) => sum + transaction.refundCents, 0);

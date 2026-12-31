@@ -548,3 +548,196 @@ describe('editing scheduled allocation days', () => {
       .toEqual([`2026-12-${day}`]);
   });
 });
+
+it.each(['operating', 'sinking'])('refreshes the %s register after historical edits without rewriting funding', async fundType => {
+  const item = repository.create(fund({ fundType, createdOn: '2026-08-03', initialBalanceCents: 20000,
+    allocationCents: 20000, rolloverMode: 'full', tagIds: [1], matchMode: 'all' }));
+  const purchase = { accountKey: item.accountKey, categoryId: 10, tagIds: [1], transactionId: 1,
+    type: 'pending', date: '2026-08-04', amount: -150 };
+  let rows = [purchase];
+  const service = new OperationalFundService(repository, { getTransactions: async start => rows.filter(t => t.date >= start) });
+  const balance = async (day = '2026-08-18') => (await service.getProjection(item.accountKey, day, day)).currentReservedCents;
+  expect(await balance('2026-08-04')).toBe(5000);
+  expect(await balance()).toBe(45000);
+  repository.update(item.id, { allocationCents: 30000 });
+  rows = [{ ...purchase, type: 'actual', transactionId: 2, amount: -120 }];
+  expect(await balance()).toBe(48000);
+  rows[0].tagIds = [];
+  expect(await balance()).toBe(60000);
+  rows = [{ ...purchase, amount: -80 }, { ...purchase, transactionId: 3, categoryId: 11, amount: -70 }];
+  expect(await balance()).toBe(52000);
+  rows[0].date = '2026-08-12';
+  expect(await balance()).toBe(52000);
+  expect(repository.getAllocationHistory(item.id)[1].carryInCents).toBe(20000);
+  rows = [];
+  expect(await balance()).toBe(60000);
+  expect(await balance('2026-08-24')).toBe(90000);
+  expect(repository.getAllocationHistory(item.id).map(r => r.allocationCents)).toEqual([30000, 20000, 20000, 20000]);
+});
+
+it('applies both limits to one balance, preserves earned carry and reserves future holds linearly', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-03', allocationCents: 20000,
+    rolloverMode: 'full', accumulationCapCents: 5000, openingCapCents: 80000 }));
+  const rows = [];
+  const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+  const project = day => service.getProjection(item.accountKey, day, '2027-01-04');
+  const initial = await project('2026-08-03');
+  expect(initial.days.at(-1).totalReservedCents).toBe(23 * 20000);
+  expect(initial.days.at(-1).boundaryAnnotations[0].resultingRemainingCents).toBe(80000);
+  expect((await project('2026-09-14')).currentReservedCents).toBe(50000);
+  rows.push({ accountKey: item.accountKey, transactionId: 1, type: 'actual', date: '2026-09-15', categoryId: 10, amount: -125 });
+  expect((await project('2026-09-21')).currentReservedCents).toBe(55000);
+  expect((await project('2026-11-02')).currentReservedCents).toBe(80000);
+  rows.push({ ...rows[0], transactionId: 2, amount: -250, date: '2026-11-03' });
+  expect((await project('2026-11-09')).currentReservedCents).toBe(75000);
+  rows.push({ ...rows[0], transactionId: 3, amount: -900, date: '2026-11-10' });
+  expect((await project('2026-11-10')).currentReservedCents).toBe(0);
+  expect((await project('2026-11-16')).currentReservedCents).toBe(20000);
+});
+
+it('keeps legacy carry caps and snapshots the rule at each opening across edits', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-03', allocationCents: 20000,
+    rolloverMode: 'capped', rolloverCapCents: 7500 }));
+  const service = new OperationalFundService(repository, { getTransactions: async () => [] });
+  const balance = async day => (await service.getProjection(item.accountKey, day, day)).currentReservedCents;
+  await balance('2026-08-03');
+  expect(await balance('2026-08-17')).toBe(27500);
+  repository.update(item.id, { rolloverMode: 'full', accumulationCapCents: 5000 });
+  expect(await balance('2026-08-17')).toBe(27500);
+  expect(await balance('2026-08-24')).toBe(32500);
+  repository.update(item.id, { accumulationCapCents: null, openingCapCents: 45000 });
+  expect(await balance('2026-08-31')).toBe(45000);
+  expect(await balance('2026-08-31')).toBe(45000);
+  expect(() => repository.update(item.id, { openingCapCents: 19999 })).toThrow(/cover/);
+  expect(() => repository.update(item.id, { accumulationCapCents: -1 })).toThrow(/limits/);
+});
+
+it('migrates an existing capped fund without changing its reservation or historical carry', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(':memory:');
+  const migrations = new URL('../db/migrations/', import.meta.url);
+  try {
+    for (const name of fs.readdirSync(migrations).filter(name => name.endsWith('.sql') && name < '021').sort()) {
+      db.exec(fs.readFileSync(new URL(name, migrations), 'utf8'));
+    }
+    db.exec(`INSERT INTO operational_funds
+      (id, account_key, name, allocation_cents, period_type, weekly_start_day, rollover_mode,
+       rollover_cap_cents, created_on, created_at, updated_at)
+      VALUES (1, 'plaid:1', 'Fuel', 12500, 'weekly', 1, 'capped', 7500, '2026-08-03', 'now', 'now');
+      INSERT INTO operational_fund_allocation_history VALUES (1,'2026-08-10','2026-08-16',12500,7500);
+      INSERT INTO operational_fund_current_state VALUES (1,'2026-08-10','2026-08-16',12500,7500,19000,'2026-08-11','now');`);
+    db.exec(fs.readFileSync(new URL('021_operating_limits.sql', migrations), 'utf8'));
+    expect(db.prepare('SELECT * FROM operational_funds').get()).toMatchObject({
+      rollover_mode: 'capped', rollover_cap_cents: 7500, accumulation_cap_cents: null, opening_cap_cents: null,
+    });
+    const history = db.prepare('SELECT * FROM operational_fund_allocation_history').get();
+    expect(history.carry_in_cents).toBe(7500);
+    expect(JSON.parse(history.rollover_policy)).toEqual({ rolloverMode: 'capped', rolloverCapCents: 7500 });
+    expect(db.prepare('SELECT remaining_cents FROM operational_fund_current_state').get().remaining_cents).toBe(19000);
+  } finally {
+    db.close();
+  }
+});
+
+it('keeps register and drawdown aligned for purchases before creation within the first week', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-05', rolloverMode: 'full' }));
+  const rows = [{ accountKey: item.accountKey, transactionId: 1, type: 'actual', date: '2026-08-04', categoryId: 10, amount: -50 }];
+  const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+  const project = day => service.getProjection(item.accountKey, day, day);
+  expect((await project('2026-08-06')).currentReservedCents).toBe(15000);
+  expect((await project('2026-08-12')).currentReservedCents).toBe(30000);
+  repository.update(item.id, { includePriorSpending: true });
+  expect((await project('2026-08-12')).currentReservedCents).toBe(25000);
+});
+
+it('carries through a recorded schedule gap without manufacturing intermediate allocations', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-03', rolloverMode: 'full' }));
+  repository.saveAllocationHistory(item.id, [
+    { periodStart: '2026-08-03', periodEnd: '2026-08-16', allocationCents: 12000, carryInCents: 0 },
+    { periodStart: '2026-08-17', periodEnd: '2026-08-23', allocationCents: 15000, carryInCents: 12000 },
+  ]);
+  const service = new OperationalFundService(repository, { getTransactions: async () => [] });
+  expect((await service.getProjection(item.accountKey, '2026-08-18', '2026-08-18')).currentReservedCents).toBe(27000);
+  expect(repository.getAllocationHistory(item.id)).toHaveLength(2);
+});
+
+describe('Reset carryover', () => {
+  const setup = async (amount = -89.73) => {
+    const item = repository.create(fund({ name: 'Dining Out', createdOn: '2026-12-06', weeklyStartDay: 0,
+      allocationCents: 20000, rolloverMode: 'full' }));
+    const rows = [
+      { date: '2026-12-08', amount: -50.43 },
+      { date: '2026-12-28', amount },
+    ].map((row, i) => ({ ...row, transactionId: i + 1, type: 'actual', accountKey: item.accountKey, categoryId: 10 }));
+    const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+    const project = day => service.getProjection(item.accountKey, day, '2027-01-03');
+    await project(item.createdOn);
+    await project('2026-12-30');
+    const preview = () => service.previewCarryoverReset(item.id, '2026-12-30');
+    return { item, rows, service, project, preview };
+  };
+
+  it('releases only this fund’s incoming balance and keeps the reset through corrections and restart', async () => {
+    const { item, rows, service, project, preview } = await setup();
+    repository.create(fund({ name: 'Child', parentId: item.id, categoryIds: [], createdOn: item.createdOn,
+      allocationCents: 10000, fundType: 'reserved' }));
+    const history = repository.getAllocationHistory(item.id);
+    const reset = await preview();
+    expect(reset).toMatchObject({ beforeCents: 65984, carryInCents: 54957, releasedCents: 54957,
+      afterCents: 11027, allocationCents: 20000, periodStart: '2026-12-27' });
+    expect(repository.getAllocationHistory(item.id)).toEqual(history);
+    expect(repository.getById(item.id).carryoverResets).toEqual([]);
+    repository.recordCarryoverReset(reset);
+    expect(() => repository.recordCarryoverReset(reset)).toThrow(/already reset/);
+    closeDatabase();
+    configureDatabase(databasePath);
+    expect((await project('2026-12-30')).currentReservedCents).toBe(21027);
+    await expect(preview()).rejects.toMatchObject({ status: 409 });
+    rows[0].amount = -10;
+    const result = await project('2026-12-30');
+    expect(result.currentFunds[0]).toMatchObject({ ownRemainingCents: 11027, carryInCents: 0 });
+    expect(result.days.at(-1).totalReservedCents).toBe(41027);
+    rows[1].amount = -100;
+    expect((await project('2027-01-03')).currentFunds[0].ownRemainingCents).toBe(30000);
+    const register = await service.getRegister(item.id, '2027-01-03');
+    expect(register.filter(row => row.type === 'reset')).toEqual([
+      expect.objectContaining({ date: '2026-12-30', amount: -549.57, periodStart: '2026-12-27' }),
+    ]);
+    expect(register.filter(row => row.type === 'allocation')).toHaveLength(5);
+  });
+
+  it('never releases already spent carry or creates a negative reservation', async () => {
+    const { project, preview } = await setup(-300);
+    const reset = await preview();
+    expect(reset).toMatchObject({ releasedCents: 44957, afterCents: 0 });
+    repository.recordCarryoverReset(reset);
+    expect((await project('2026-12-30')).currentReservedCents).toBe(0);
+    expect((await project('2027-01-03')).currentReservedCents).toBe(20000);
+  });
+
+  it('refuses exhausted, inactive and non-operating funds', async () => {
+    const { item, preview } = await setup(-800);
+    await expect(preview()).rejects.toMatchObject({ status: 409 });
+    repository.update(item.id, { active: false });
+    await expect(preview()).rejects.toMatchObject({ status: 400 });
+    repository.update(item.id, { active: true, fundType: 'reserved' });
+    await expect(preview()).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+it.each([[100, 300], [450, 650], [650, 800], [800, 800]])(
+  'caps the weekly fund at $800 with $%i remaining and no growth limit',
+  async (remaining, expected) => {
+    const item = repository.create(fund({ createdOn: '2026-08-03', allocationCents: 20000,
+      rolloverMode: 'full', openingCapCents: 80000 }));
+    const rows = remaining === 800 ? [] : [{ accountKey: item.accountKey, transactionId: 1,
+      type: 'actual', date: '2026-08-25', categoryId: 10, amount: remaining - 800 }];
+    const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+    await service.getProjection(item.accountKey, '2026-08-03', '2026-08-03');
+    const forecast = await service.getProjection(item.accountKey, '2026-08-30', '2026-08-31');
+    expect(forecast.currentReservedCents).toBe(remaining * 100);
+    expect(forecast.days.at(-1).boundaryAnnotations[0].resultingRemainingCents).toBe(expected * 100);
+    const actual = await service.getProjection(item.accountKey, '2026-08-31', '2026-08-31');
+    expect(actual.currentReservedCents).toBe(expected * 100);
+  }
+);

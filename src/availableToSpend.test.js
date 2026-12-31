@@ -111,3 +111,36 @@ describe('available-to-spend projection', () => {
     expect(beyondZero.dailyBalances[0].availableBalance).toBe(3720);
   });
 });
+
+it.each([
+  ['none', null, 0, 400],
+  ['capped', 7500, 7500, 325],
+  ['full', null, 10000, 300],
+])('reserves only the new hold and %s carry after a completed week', (rolloverMode, rolloverCapCents, carry, available) => {
+  const anchorDate = '2026-08-17';
+  const accountKey = 'plaid:1';
+  const fund = { id: 1, accountKey, name: 'Groceries', active: true, categoryIds: [10], excludedTransactionIds: [],
+    periodType: 'weekly', weeklyStartDay: 1, fundType: 'operating', allocationMode: 'scheduled',
+    allocationCents: 60000, rolloverMode, rolloverCapCents, createdOn: '2026-08-10' };
+  const checkpoints = new Map([[1, { periodStart: '2026-08-10', periodEnd: '2026-08-16',
+    allocationCents: 60000, carryInCents: 0 }]]);
+  const transactions = [{ accountKey, transactionId: 1, date: '2026-08-16', type: 'actual', categoryId: 10, amount: -500 }];
+  const projection = projectOperationalFunds({ funds: [fund], accountKey, transactions, checkpoints, anchorDate, endDate: anchorDate });
+  expect(projection.currentReservedCents).toBe(60000 + carry);
+  const result = applyOperationalFunds({ dailyBalances: [{ date: anchorDate, balance: 1000 }], keyEvents: [] }, projection);
+  expect(result.dailyBalances[0]).toMatchObject({ ledgerBalance: 1000, availableBalance: available });
+});
+
+it.each(['none', 'capped', 'full'])('keeps future weekly holds until spending is known with %s rollover', rolloverMode => {
+  const anchorDate = '2026-08-16';
+  const accountKey = 'plaid:1';
+  const fund = { id: 1, accountKey, name: 'Dining Out', active: true, categoryIds: [10], excludedTransactionIds: [],
+    periodType: 'weekly', weeklyStartDay: 1, fundType: 'operating', allocationMode: 'scheduled',
+    allocationCents: 20000, rolloverMode, rolloverCapCents: rolloverMode === 'capped' ? 7500 : null,
+    createdOn: '2026-08-10' };
+  const projection = projectOperationalFunds({ funds: [fund], accountKey, transactions: [], anchorDate, endDate: '2026-08-24' });
+  const dailyBalances = projection.days.map(({ date }) => ({ date, balance: 1000 }));
+  const result = applyOperationalFunds({ dailyBalances, keyEvents: [] }, projection);
+  expect(result.dailyBalances.filter(day => day.date === anchorDate || day.operationalFundAnnotations.length)
+    .map(day => day.availableBalance)).toEqual([800, 600, 400]);
+});

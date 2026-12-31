@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { sanitizeProjection } from './operationalFundRoutes';
+import { describe, expect, it, vi } from 'vitest';
+import { createOperationalFundRouter, sanitizeProjection } from './operationalFundRoutes';
 
 const projection = {
   currentReservedCents: 125000,
@@ -84,4 +84,31 @@ it('does not expose hidden child names or transactions through a visible parent'
   const shared = sanitizeProjection(nested, false);
   expect(shared.currentFunds[0].transactions).toHaveLength(1);
   expect(JSON.stringify(shared)).not.toContain('Private');
+});
+
+it('requires admin, explicit confirmation and a matching live preview for a carryover reset', async () => {
+  const repository = { recordCarryoverReset: vi.fn() };
+  const service = { previewCarryoverReset: vi.fn(async (fundId, resetOn) =>
+    ({ fundId, resetOn, periodStart: '2026-12-27', releasedCents: 54957, beforeCents: 65984, afterCents: 11027 })) };
+  const router = createOperationalFundRouter(repository, service, { get: () => 'UTC' });
+  const stack = suffix => router.stack.find(layer => layer.route?.path === '/:id/carryover-reset' + suffix).route.stack;
+  const reply = { status: vi.fn().mockReturnThis(), json: vi.fn().mockReturnThis() };
+  for (const suffix of ['', '/preview']) {
+    stack(suffix)[0].handle({ isAdmin: false }, reply);
+    expect(reply.status).toHaveBeenLastCalledWith(401);
+  }
+  const params = { id: '1' };
+  await stack('/preview').at(-1).handle({ params }, reply);
+  const preview = reply.json.mock.calls.at(-1)[0];
+  const confirm = body => stack('').at(-1).handle({ params, body }, reply);
+  await confirm({ preview });
+  expect(reply.status).toHaveBeenLastCalledWith(400);
+  for (const edit of [{ beforeCents: 80000 }, { periodStart: '2026-12-20' }, { fundId: 2 }]) {
+    await confirm({ confirmed: true, preview: { ...preview, ...edit } });
+    expect(reply.status).toHaveBeenLastCalledWith(409);
+  }
+  expect(repository.recordCarryoverReset).not.toHaveBeenCalled();
+  await confirm({ confirmed: true, preview });
+  expect(repository.recordCarryoverReset).toHaveBeenCalledWith(preview);
+  expect(reply.status).toHaveBeenLastCalledWith(201);
 });

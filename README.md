@@ -155,7 +155,7 @@ Each LM-linked payment may satisfy one occurrence. Matching prefers exact dates,
 
 New operating funds default to full rollover. Existing rollover settings are preserved. Scheduled contributions continue through the optional inclusive last allocation date. Sinking fund targets cap contributions and permit replenishment on subsequent eligible dates. Ending contributions preserves money already reserved. Actual pending and posted spending consumes fund reservations, including prior days. Child reservations count once.
 
-Only the current rollover checkpoint is persisted for each Fund. When a period advances, that row is overwritten. Ended Fund periods are not retained as reporting history and are not included in future projections. Actual transaction detail remains live in Lunch Money.
+Scheduled funds replay stored allocation history against live Lunch Money activity on refresh. The current checkpoint is a summary. Operating funds can limit both new carry per period and the total opening balance. The original carry cap still limits the entire carry before the allocation. See [rollover rules](docs/operational_funds_architecture.md#rollover) and [in-place Docker validation and rollback](docs/fund_integrity_validation.md).
 
 All period boundaries use a server-stored IANA timezone. Lunch Money's v2 user response does not expose a timezone, so the browser timezone is detected on first use and then shared by every browser using that installation.
 

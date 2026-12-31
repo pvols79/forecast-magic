@@ -175,7 +175,7 @@ it('fetches every transaction page for long audit windows', async () => {
   expect(await service.getRawTransactions('2026-01-01', '2026-10-16', { includeMetadata: true }))
     .toEqual([{ id: 1 }, { id: 2 }]);
   expect(service.get).toHaveBeenLastCalledWith('/transactions', expect.objectContaining({
-    offset: 2000, include_metadata: true, start_date: '2026-01-01', end_date: '2026-10-16',
+    offset: 1, include_metadata: true, start_date: '2026-01-01', end_date: '2026-10-16',
   }));
 });
 
@@ -187,4 +187,14 @@ it('respects schedule ends, inactive schedules and one match per linked occurren
   expect(service.normalizeRecurringItem(item).map(e => e.date)).toEqual(['2026-12-19']);
   expect(service.normalizeRecurringItem({ ...item, status: 'inactive' })).toEqual([]);
   expect(service.normalizeRecurringItem({ ...item, recurrence: {} })).toHaveLength(2);
+});
+
+it('advances by returned rows and refuses incomplete historical transaction pages', async () => {
+  const service = new LunchMoneyService();
+  service.get = vi.fn().mockResolvedValueOnce({ transactions: [{ id: 1 }], has_more: true })
+    .mockResolvedValueOnce({ transactions: [], has_more: true });
+  await expect(service.getAllRawTransactions()).rejects.toThrow(/Incomplete/);
+  expect(service.get.mock.calls[1][1].offset).toBe(1);
+  service.get.mockResolvedValueOnce({});
+  await expect(service.getAllRawTransactions()).rejects.toThrow(/transaction list/);
 });

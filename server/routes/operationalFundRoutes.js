@@ -122,6 +122,22 @@ export const createOperationalFundRouter = (
     return response.status(204).end();
   });
 
+  const today = () => getDateInTimezone(new Date(), settings.get('timezone') || 'UTC');
+  router.post('/:id/carryover-reset/preview', requireAdmin, async (request, response) => {
+    response.json(await service.previewCarryoverReset(Number(request.params.id), today()));
+  });
+
+  router.post('/:id/carryover-reset', requireAdmin, async (request, response) => {
+    const { confirmed, preview } = request.body || {};
+    if (confirmed !== true || !preview) return response.status(400).json({ error: 'Confirm the reset preview first.' });
+    const fresh = await service.previewCarryoverReset(Number(request.params.id), today());
+    if (today() !== fresh.resetOn || Object.entries(fresh).some(([key, value]) => preview[key] !== value)) {
+      return response.status(409).json({ error: 'Fund balance or period changed. Review a new preview.' });
+    }
+    repository.recordCarryoverReset(fresh);
+    response.status(201).json(fresh);
+  });
+
   router.post('/:id/adjustments', requireAdmin, async (request, response) => {
     const id = Number(request.params.id);
     const existing = repository.getById(id);

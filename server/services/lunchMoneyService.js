@@ -359,10 +359,14 @@ export class LunchMoneyService {
         offset,
         ...params,
       });
+      if (![data, data?.transactions, data?.data].some(Array.isArray)) {
+        throw new Error('Unable to verify Lunch Money transaction history. Expected a transaction list.');
+      }
       const page = unwrapList(data, 'transactions');
+      if (!page.length && data?.has_more) throw new Error('Incomplete Lunch Money transaction history.');
       transactions.push(...page);
       hasMore = Boolean(data?.has_more) || page.length === limit;
-      offset += limit;
+      offset += page.length;
     }
     return transactions;
   }
