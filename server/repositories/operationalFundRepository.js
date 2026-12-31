@@ -22,6 +22,9 @@ const hydrateFund = (db, row) => {
     parentId: row.parent_id == null ? null : Number(row.parent_id),
     occasionDate: row.occasion_date,
     purchasedOn: row.purchased_on,
+    carryoverResets: db.prepare(`SELECT period_start AS periodStart, reset_on AS resetOn,
+      carry_in_cents AS carryInCents, before_cents AS beforeCents, released_cents AS releasedCents
+      FROM operational_fund_carryover_resets WHERE fund_id = ? ORDER BY period_start`).all(row.id),
     adjustments: db.prepare('SELECT id, date, amount_cents AS amountCents, note FROM operational_fund_adjustments WHERE fund_id = ? ORDER BY date, id').all(row.id),
     accountKey: row.account_key,
     name: row.name,
@@ -477,6 +480,14 @@ export class OperationalFundRepository {
       rolloverPolicy: row.rollover_policy ? JSON.parse(row.rollover_policy) : null,
       removedAt: row.removed_at || null,
     }));
+  }
+
+  recordCarryoverReset({ fundId, periodStart, resetOn, carryInCents, beforeCents, releasedCents }) {
+    const result = getDatabase().prepare(`INSERT INTO operational_fund_carryover_resets
+      (fund_id, period_start, reset_on, recorded_at, carry_in_cents, before_cents, released_cents)
+      VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(fund_id, period_start) DO NOTHING`)
+      .run(fundId, periodStart, resetOn, new Date().toISOString(), carryInCents, beforeCents, releasedCents);
+    if (!result.changes) throw Object.assign(new Error('Carryover already reset this period.'), { status: 409 });
   }
 
   removeAllocation(fundId, periodStart) {

@@ -660,3 +660,67 @@ it('carries through a recorded schedule gap without manufacturing intermediate a
   expect((await service.getProjection(item.accountKey, '2026-08-18', '2026-08-18')).currentReservedCents).toBe(27000);
   expect(repository.getAllocationHistory(item.id)).toHaveLength(2);
 });
+
+describe('Reset carryover', () => {
+  const setup = async (amount = -89.73) => {
+    const item = repository.create(fund({ name: 'Dining Out', createdOn: '2026-12-06', weeklyStartDay: 0,
+      allocationCents: 20000, rolloverMode: 'full' }));
+    const rows = [
+      { date: '2026-12-08', amount: -50.43 },
+      { date: '2026-12-28', amount },
+    ].map((row, i) => ({ ...row, transactionId: i + 1, type: 'actual', accountKey: item.accountKey, categoryId: 10 }));
+    const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+    const project = day => service.getProjection(item.accountKey, day, '2027-01-03');
+    await project(item.createdOn);
+    await project('2026-12-30');
+    const preview = () => service.previewCarryoverReset(item.id, '2026-12-30');
+    return { item, rows, service, project, preview };
+  };
+
+  it('releases only this fund’s incoming balance and keeps the reset through corrections and restart', async () => {
+    const { item, rows, service, project, preview } = await setup();
+    repository.create(fund({ name: 'Child', parentId: item.id, categoryIds: [], createdOn: item.createdOn,
+      allocationCents: 10000, fundType: 'reserved' }));
+    const history = repository.getAllocationHistory(item.id);
+    const reset = await preview();
+    expect(reset).toMatchObject({ beforeCents: 65984, carryInCents: 54957, releasedCents: 54957,
+      afterCents: 11027, allocationCents: 20000, periodStart: '2026-12-27' });
+    expect(repository.getAllocationHistory(item.id)).toEqual(history);
+    expect(repository.getById(item.id).carryoverResets).toEqual([]);
+    repository.recordCarryoverReset(reset);
+    expect(() => repository.recordCarryoverReset(reset)).toThrow(/already reset/);
+    closeDatabase();
+    configureDatabase(databasePath);
+    expect((await project('2026-12-30')).currentReservedCents).toBe(21027);
+    await expect(preview()).rejects.toMatchObject({ status: 409 });
+    rows[0].amount = -10;
+    const result = await project('2026-12-30');
+    expect(result.currentFunds[0]).toMatchObject({ ownRemainingCents: 11027, carryInCents: 0 });
+    expect(result.days.at(-1).totalReservedCents).toBe(41027);
+    rows[1].amount = -100;
+    expect((await project('2027-01-03')).currentFunds[0].ownRemainingCents).toBe(30000);
+    const register = await service.getRegister(item.id, '2027-01-03');
+    expect(register.filter(row => row.type === 'reset')).toEqual([
+      expect.objectContaining({ date: '2026-12-30', amount: -549.57, periodStart: '2026-12-27' }),
+    ]);
+    expect(register.filter(row => row.type === 'allocation')).toHaveLength(5);
+  });
+
+  it('never releases already spent carry or creates a negative reservation', async () => {
+    const { project, preview } = await setup(-300);
+    const reset = await preview();
+    expect(reset).toMatchObject({ releasedCents: 44957, afterCents: 0 });
+    repository.recordCarryoverReset(reset);
+    expect((await project('2026-12-30')).currentReservedCents).toBe(0);
+    expect((await project('2027-01-03')).currentReservedCents).toBe(20000);
+  });
+
+  it('refuses exhausted, inactive and non-operating funds', async () => {
+    const { item, preview } = await setup(-800);
+    await expect(preview()).rejects.toMatchObject({ status: 409 });
+    repository.update(item.id, { active: false });
+    await expect(preview()).rejects.toMatchObject({ status: 400 });
+    repository.update(item.id, { active: true, fundType: 'reserved' });
+    await expect(preview()).rejects.toMatchObject({ status: 400 });
+  });
+});

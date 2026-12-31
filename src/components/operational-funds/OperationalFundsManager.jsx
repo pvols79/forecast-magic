@@ -12,6 +12,7 @@ import {
   getApiErrorMessage, getOperationalFundProjection, getCategories, getTags, getFundRegister, getOperationalFunds,
   includeFundTransaction, updateOperationalFund, removeFundAllocation,
 } from '../../backendApi';
+import CarryoverReset from './CarryoverReset';
 import OperationalFundForm from './OperationalFundForm';
 import FundTable, { FundSummary, money } from './FundTable';
 import { FundOverview, FundFunding } from './FundInspector';
@@ -209,6 +210,9 @@ const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged })
             </Tabs>
             {!showArchived && <HStack flexWrap="wrap" bg={mutedBg} p={2}>
               <Button colorScheme="blue" size="sm" isDisabled={!adjustable.length} onClick={() => { setAdjustment({ amount: '', note: '', fundId: String(adjustable[0]?.id || ''), transferToId: '' }); adjust.onOpen(); }}>Adjust / move money</Button>
+              {selected.active && selected.fundType === 'operating' &&
+                <CarryoverReset key={activeId} fundId={activeId} onChanged={changed}
+                  disabled={saving || !(state?.carryInCents > 0 && (state.ownRemainingCents ?? state.remainingCents) > 0)} />}
               {!selected.parentId && <Button size="sm" onClick={addChild}>Add subfund</Button>}
             </HStack>}
           </VStack>

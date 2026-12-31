@@ -108,3 +108,13 @@ docker tag "$image" forecast-magic:local
 ```
 
 Check the original baseline and health endpoint again. The checkout is pinned to the original commit. The previous branch name is in the backup directory.
+
+## Optional one-time carryover reset
+
+Startup migration 022 adds a reset history table. No balances change from this migration alone.
+
+As an administrator, open an active operating fund with remaining carryover and select **Reset carryover**. For validation, review the preview and cancel. Confirm only if you intend to permanently release the remaining carryover. A stale preview requires a fresh review.
+
+For example, $549.57 carried in plus $200 allocated minus $89.73 spent leaves $659.84. Releasing $549.57 leaves $110.27 reserved and increases Available to Spend by $549.57. The bank balance stays unchanged.
+
+After confirmation, verify the reset in Activity and refresh. Replay starts that period with zero carryover, retains the allocation and transactions, and applies normal rollover rules at the next opening. Earlier corrections cannot restore the cleared carryover. Configure the maximum opening balance separately to limit future openings including the new contribution.

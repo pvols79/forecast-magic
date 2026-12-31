@@ -99,3 +99,8 @@ export const archiveOperationalFund = async id => (await api.post(`/funds/${id}/
 export const restoreOperationalFund = async id => (await api.post(`/funds/${id}/restore`)).data.fund;
 
 export const removeFundAllocation = async (fundId, periodStart) => (await api.delete(`/funds/${fundId}/allocations/${periodStart}`)).data.fund;
+
+export const previewCarryoverReset = async id => (await api.post(`/funds/${id}/carryover-reset/preview`)).data;
+export const confirmCarryoverReset = async preview => api.post(`/funds/${preview.fundId}/carryover-reset`, {
+  confirmed: true, preview,
+});

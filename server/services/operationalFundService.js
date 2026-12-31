@@ -47,6 +47,12 @@ export class OperationalFundService {
           amount: (hasRecordedOpening || (item.allocationMode === 'scheduled' && !item.scheduleStartedOn) ? 0
             : item.fundType === 'sinking' ? item.initialBalanceCents
               : item.fundType === 'reserved' ? item.allocationCents : 0) / 100 },
+        ...(item.carryoverResets || []).filter(reset => reset.resetOn <= cutoff).map(reset => ({
+          transactionId: `reset:${item.id}:${reset.periodStart}`, fundId: item.id, subFundName: item.name,
+          date: reset.resetOn, periodStart: reset.periodStart, type: 'reset',
+          description: `Carryover reset · period beginning ${reset.periodStart}`,
+          amount: -reset.releasedCents / 100,
+        })),
         ...(item.adjustments || []).filter(entry => entry.date <= cutoff).map(entry => ({
           transactionId: `adjustment:${entry.id}`, fundId: item.id, subFundName: item.name,
           date: entry.date, type: 'adjustment', description: entry.note, amount: entry.amountCents / 100,
@@ -67,6 +73,24 @@ export class OperationalFundService {
       ];
     }).filter(row => row.type !== 'opening' || row.amount !== 0)
       .sort((a, b) => b.date.localeCompare(a.date) || String(a.transactionId).localeCompare(String(b.transactionId)));
+  }
+
+  async previewCarryoverReset(fundId, resetOn) {
+    const fund = this.repository.getById(fundId);
+    if (!fund) throw Object.assign(new Error('Fund not found.'), { status: 404 });
+    if (fund.fundType !== 'operating' || fund.archivedAt || !fund.active) {
+      throw Object.assign(new Error('Select an active operating fund.'), { status: 400 });
+    }
+    // Non-persisting projections return individual balances before child rollup.
+    const projection = await this.getProjection(fund.accountKey, resetOn, resetOn, { persist: false });
+    const state = projection.currentFunds.find(row => row.id === fundId);
+    if (!state || !(state.carryInCents > 0 && state.remainingCents > 0)) {
+      throw Object.assign(new Error('There is no remaining carryover to release.'), { status: 409 });
+    }
+    const { periodStart, carryInCents, allocationCents, remainingCents: beforeCents } = state;
+    const releasedCents = Math.min(carryInCents, beforeCents);
+    return { fundId, name: fund.name, resetOn, periodStart, carryInCents, allocationCents,
+      beforeCents, releasedCents, afterCents: beforeCents - releasedCents };
   }
 
   async getProjection(accountKey, anchorDate, endDate, { persist = true } = {}) {

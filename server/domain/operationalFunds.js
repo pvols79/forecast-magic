@@ -102,6 +102,12 @@ const annotateTransactions = (transactions, startingCents) => {
 };
 
 const stateForPeriod = (fund, period, allocationCents, carryInCents, transactions, throughDate, anchorDate) => {
+  // Discard incoming carry even if older transactions change later. Reapply
+  // all of this period's activity to its own allocation exactly once.
+  if (fundTypeFor(fund) === 'operating' && fund.carryoverResets?.some(reset =>
+    reset.periodStart === period.start && reset.resetOn <= throughDate)) {
+    carryInCents = 0;
+  }
   const periodTransactions = [
     ...transactionsForPeriod(fund, transactions, period, throughDate, anchorDate),
     ...(fund.adjustments || []).filter(entry => entry.date >= (fund.includePriorSpending && period.start === fund.historicalSpendingPeriodStart ? (fund.createdOn < period.start ? fund.createdOn : period.start) : period.start) && entry.date <= throughDate).map(entry => ({
