@@ -97,6 +97,10 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
           </FormControl>
         )}
 
+        {value.fundType === "operating" && <Box>
+          <Checkbox isChecked={!!value.predictivePlanning} onChange={event => set("predictivePlanning", event.target.checked)}>Predictive planning</Checkbox>
+          <ChakraText fontSize="sm">Show suggestions for this fund under Funding → Review spending. Only you can change the allocation.</ChakraText>
+        </Box>}
         {value.fundType === 'operating' && (
           <Box as="details">
             <Box as="summary" cursor="pointer" fontWeight="medium">Monthly overrides ({Object.keys(value.monthlyAmounts || {}).length})</Box>

@@ -52,6 +52,7 @@ const hydrateFund = (db, row) => {
     householdVisible: toBoolean(row.household_visible),
     active: toBoolean(row.active),
     createdOn: row.created_on,
+    predictivePlanning: Boolean(row.predictive_planning),
     includePriorSpending: Boolean(row.include_prior_spending),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -145,6 +146,7 @@ const normalizeInput = input => {
     householdVisible: input.householdVisible ? 1 : 0,
     active: input.active === false ? 0 : 1,
     createdOn: input.createdOn || input.createdAt?.slice(0, 10) || new Date().toISOString().slice(0, 10),
+    predictivePlanning: fundType === "operating" && input.predictivePlanning === true,
     includePriorSpending: Boolean(input.includePriorSpending),
     categoryIds: [...new Set((input.categoryIds || []).map(Number))],
     tagIds: [...new Set((input.tagIds || []).map(Number))],
@@ -250,8 +252,8 @@ export class OperationalFundRepository {
       );
       const id = Number(result.lastInsertRowid);
       db.prepare('UPDATE operational_funds SET parent_id = ?, occasion_date = ?, purchased_on = ? WHERE id = ?').run(parentId, input.occasionDate || null, input.purchasedOn || null, id);
-      db.prepare(`UPDATE operational_funds SET include_prior_spending = ?, accumulation_cap_cents = ?,
-        opening_cap_cents = ?, monthly_amounts = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, JSON.stringify(fund.monthlyAmounts), id);
+      db.prepare(`UPDATE operational_funds SET predictive_planning = ?, include_prior_spending = ?, accumulation_cap_cents = ?,
+        opening_cap_cents = ?, monthly_amounts = ? WHERE id = ?`).run(Number(fund.predictivePlanning), fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, JSON.stringify(fund.monthlyAmounts), id);
       replaceCategories(db, id, fund.categoryIds);
       replaceTags(db, id, fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);
@@ -304,8 +306,8 @@ export class OperationalFundRepository {
         const startedOn = getDateInTimezone(new Date(), timezone);
         db.prepare('UPDATE operational_funds SET schedule_started_on = ? WHERE id = ?').run(startedOn, id);
       }
-      db.prepare(`UPDATE operational_funds SET include_prior_spending = ?, accumulation_cap_cents = ?,
-        opening_cap_cents = ?, monthly_amounts = ? WHERE id = ?`).run(fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, JSON.stringify(fund.monthlyAmounts), id);
+      db.prepare(`UPDATE operational_funds SET predictive_planning = ?, include_prior_spending = ?, accumulation_cap_cents = ?,
+        opening_cap_cents = ?, monthly_amounts = ? WHERE id = ?`).run(Number(fund.predictivePlanning), fund.includePriorSpending ? 1 : 0, fund.accumulationCapCents, fund.openingCapCents, JSON.stringify(fund.monthlyAmounts), id);
       replaceCategories(db, Number(id), fund.categoryIds);
       replaceTags(db, Number(id), fund.tagIds);
       db.prepare('UPDATE operational_funds SET match_mode = ? WHERE id = ?').run(fund.matchMode, id);
