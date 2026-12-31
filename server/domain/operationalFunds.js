@@ -314,6 +314,7 @@ export const projectOperationalFunds = ({ funds, checkpoints = new Map(), transa
           const projectedReserveCents = fundState.projectedReserveCents + allocationCents;
           const period = getPeriodForDate(fund, date);
           boundaryAnnotations.push({
+            fundType: fundTypeFor(fund),
             fundId: fund.id,
             name: fund.name,
             allocationCents,

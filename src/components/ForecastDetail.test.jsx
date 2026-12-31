@@ -1,4 +1,4 @@
-import { dailyMovement } from '../forecastDetail';
+import { boundaryLines, dailyMovement } from '../forecastDetail';
 import { it, expect } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ChakraProvider } from '@chakra-ui/react';
@@ -42,4 +42,23 @@ it('explains the chart balance across a rollover without charging carry-in again
   ];
   const html = renderToStaticMarkup(<ChakraProvider><ForecastDetail account={account} projection={projection} /></ChakraProvider>);
   for (const value of ['$3,500.00', '$1,487.66', 'Scheduled date only', 'Linked payment', '2571084693']) expect(html).toContain(value);
+});
+
+it('shows planned holds without hypothetical balances and keeps savings openings', () => {
+  const date = '2026-12-31';
+  const endDate = '2027-01-01';
+  const account = { key: 'plaid:1', balance: 5000 };
+  const ledger = projectCashFlow([account], [], account.key, 1, { anchorDate: date, endDate });
+  const dining = { name: 'Food', fundId: 1, sourceFundId: 2, sourceFundName: 'Dining',
+    fundType: 'operating', carryInCents: 434835, allocationCents: 20000, resultingRemainingCents: 454835 };
+  const savings = { name: 'Trip', fundType: 'sinking', carryInCents: 30000, allocationCents: 5000 };
+  expect(boundaryLines(dining)).toEqual(['Food / Dining · planned hold $200.00']);
+  expect(boundaryLines(savings).join(' ')).toContain('$350.00');
+  const projection = applyOperationalFunds(ledger, { days: [
+    { date, funds: [], totalReservedCents: 30000 },
+    { date: endDate, funds: [], totalReservedCents: 55000, boundaryAnnotations: [dining, savings] },
+  ] });
+  const html = renderToStaticMarkup(<ChakraProvider><ForecastDetail account={account} projection={projection} /></ChakraProvider>);
+  for (const value of ['Dining', '-$200.00', 'Depends on spending', '$350.00']) expect(html).toContain(value);
+  for (const value of ['$4,348.35', '$4,548.35']) expect(html).not.toContain(value);
 });
