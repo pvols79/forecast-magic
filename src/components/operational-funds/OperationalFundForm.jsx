@@ -206,22 +206,27 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
               </FormControl>
             )}
             {value.rolloverMode !== 'none' && <>
-              <FormControl>
-                <FormLabel>Maximum new carry per period</FormLabel>
-                <NumberInput min={0} precision={2} value={dollars(value.accumulationCapCents)}
-                  onChange={amount => set('accumulationCapCents', cents(amount))}>
-                  <NumberInputField placeholder="Unlimited" />
-                </NumberInput>
-                <ChakraText fontSize="sm">Limits how much the cushion can grow. Previously earned carry remains available.</ChakraText>
-              </FormControl>
               <FormControl isInvalid={value.openingCapCents != null && value.openingCapCents < value.allocationCents}>
-                <FormLabel>Maximum opening balance</FormLabel>
+                <FormLabel>Maximum fund balance</FormLabel>
                 <NumberInput min={0} precision={2} value={dollars(value.openingCapCents)}
                   onChange={amount => set('openingCapCents', cents(amount))}>
                   <NumberInputField placeholder="Unlimited" />
                 </NumberInput>
-                <ChakraText fontSize="sm">Includes the next allocation and must cover it. Leave both optional limits blank for no additional limits.</ChakraText>
+                <ChakraText fontSize="sm">Enter the most you want reserved after rollover, including the new allocation. This must be at least the allocation amount. Leave blank for no fund maximum.</ChakraText>
               </FormControl>
+              <Box as="details" open={fund?.accumulationCapCents != null || undefined}>
+                <Box as="summary" cursor="pointer" fontWeight="medium">
+                  Advanced rollover settings{value.accumulationCapCents != null && ' (growth limit active)'}
+                </Box>
+                <FormControl>
+                  <FormLabel>Maximum new carry per period</FormLabel>
+                  <NumberInput min={0} precision={2} value={dollars(value.accumulationCapCents)}
+                    onChange={amount => set('accumulationCapCents', cents(amount))}>
+                    <NumberInputField placeholder="Unlimited" />
+                  </NumberInput>
+                  <ChakraText fontSize="sm">Optional. Leave blank to let all unspent money roll over up to the fund maximum.</ChakraText>
+                </FormControl>
+              </Box>
             </>}
             <ChakraText fontSize="sm">Changes apply at the next rollover. Excess returns to Available to Spend when the period closes.</ChakraText>
           </Stack>

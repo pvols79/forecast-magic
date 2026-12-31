@@ -164,7 +164,7 @@ const validateInput = fund => {
     if (limit != null && (!Number.isSafeInteger(limit) || limit < 0)) throw new Error('Rollover limits must be non-negative whole cents.');
   }
   if (fund.openingCapCents != null && fund.openingCapCents < fund.allocationCents) {
-    throw new Error('Opening balance limit must cover the scheduled allocation.');
+    throw new Error('Maximum fund balance must cover the scheduled allocation.');
   }
   if (!['none', 'full', 'capped'].includes(fund.rolloverMode)) throw new Error('Unsupported rollover mode.');
   if (fund.rolloverMode === 'capped' && (!Number.isInteger(fund.rolloverCapCents) || fund.rolloverCapCents < 0)) throw new Error('A non-negative rollover cap is required.');

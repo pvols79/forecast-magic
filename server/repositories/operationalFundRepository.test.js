@@ -724,3 +724,20 @@ describe('Reset carryover', () => {
     await expect(preview()).rejects.toMatchObject({ status: 400 });
   });
 });
+
+it.each([[100, 300], [450, 650], [650, 800], [800, 800]])(
+  'caps the weekly fund at $800 with $%i remaining and no growth limit',
+  async (remaining, expected) => {
+    const item = repository.create(fund({ createdOn: '2026-08-03', allocationCents: 20000,
+      rolloverMode: 'full', openingCapCents: 80000 }));
+    const rows = remaining === 800 ? [] : [{ accountKey: item.accountKey, transactionId: 1,
+      type: 'actual', date: '2026-08-25', categoryId: 10, amount: remaining - 800 }];
+    const service = new OperationalFundService(repository, { getTransactions: async () => rows });
+    await service.getProjection(item.accountKey, '2026-08-03', '2026-08-03');
+    const forecast = await service.getProjection(item.accountKey, '2026-08-30', '2026-08-31');
+    expect(forecast.currentReservedCents).toBe(remaining * 100);
+    expect(forecast.days.at(-1).boundaryAnnotations[0].resultingRemainingCents).toBe(expected * 100);
+    const actual = await service.getProjection(item.accountKey, '2026-08-31', '2026-08-31');
+    expect(actual.currentReservedCents).toBe(expected * 100);
+  }
+);
