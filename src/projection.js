@@ -24,7 +24,7 @@ const eventAffectsSelectedAccount = (event, selectedAccount) => {
 };
 
 const isOpeningAdjustment = (event, anchorDate) =>
-  event.date <= anchorDate && (
+  (event.verifiedEarly || event.date <= anchorDate) && (
     event.type === 'recurring-projected'
     || isUnreflectedTransaction(event)
     // Compatibility for normalized events produced before balanceTreatment.
@@ -48,12 +48,17 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
 
   const accountEvents = cashFlowEvents.filter(event => eventAffectsSelectedAccount(event, selectedAccount));
   const baseline = selectedAccount.baseline;
-  const satisfied = satisfiedProjections(accountEvents);
+  // Missing baseline rows remain incorporated until a fresh reconciliation.
+  // Keep their occurrence identity without introducing a synthetic cash event.
+  const missing = (baseline?.verifiedFuture || []).filter(row => row.recurringId != null &&
+    !accountEvents.some(e => e.verifiedId === row.id))
+    .map(row => ({ transactionId: row.id, recurringId: row.recurringId, date: row.date }));
+  const satisfied = satisfiedProjections([...accountEvents, ...missing]);
   const selectedApiEvents = accountEvents
     .filter(event => !satisfied.has(event))
     .filter(event => event.balanceInference !== 'baseline')
     .filter(event => !(event.date <= anchorDate && event.balanceInference === 'observed-balance-change'))
-    .filter(event => event.date <= getUTCDateString(projectionEndDate))
+    .filter(event => event.verifiedEarly || event.date <= getUTCDateString(projectionEndDate))
     .filter(event => event.type === 'recurring-projected'
       || isUnreflectedTransaction(event)
       || event.lunchMoneySource === 'recurring'

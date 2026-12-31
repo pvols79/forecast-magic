@@ -18,7 +18,8 @@ or `/mcp/write`. Static keys remain valid and have a separate lifecycle.
 2. After reconciling bank evidence, request `record_forecast_validation`.
    Include the account key, evidence start date, verification timestamp with zone,
    working balance in cents before reservations, reason, confirmedReconciled=true
-   and all transaction objects with string id and signed integer cents.
+   and all through-day transaction objects with string id and signed integer cents.
+   Review [verified future transactions and resolutions](reconciliation_workflow.md) separately.
    Anyone sharing the grant can propose a checkpoint, including Hal.
 3. Open the returned link in a browser signed in as the approving administrator.
    Review account, amount, dates, evidence note and transaction list. Cancel to

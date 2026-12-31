@@ -49,7 +49,7 @@ export function balanceWalkthrough(opening, events = []) {
     return { label, rows, change: running - before, running };
   });
   const working = steps[2].running;
-  const outstanding = events.filter(e => e.date <= opening.date && e.lmOutstanding);
+  const outstanding = events.filter(e => (e.verifiedEarly || e.date <= opening.date) && e.lmOutstanding);
   const adjusted = cents(opening.syncedAccountBalance) + outstanding.reduce((n,e) => n + cents(e.lmAmount), 0);
   return { start, steps, working, outstanding, adjusted, difference: base ? working - adjusted : null };
 }
@@ -82,4 +82,41 @@ export function boundaryLines(row) {
   }
   return [name + ' · new funding ' + money(row.allocationCents),
     'Projected opening ' + money(periodOpening(row)) + ' (includes ' + money(row.carryInCents) + ' carried)'];
+}
+
+// Advisory only. A shared bank suffix or payment description cannot identify a payee.
+const generic = new Set(('the and inc llc corp co company bank federal national first credit union payment payments ' +
+  'recurring transaction withdrawal deposit direct payroll paycheck salary ach transfer online auto loan debit card').split(' '));
+function payeeKey(description) {
+  return (String(description || '').normalize('NFKD').toLowerCase().replace(/\p{M}/gu, '')
+    .match(/[\p{L}\p{N}]+/gu) || []).filter(word => !generic.has(word) && !/^\d+$/.test(word)).join('');
+}
+
+export function recurringWarnings(manual, recurring, today) {
+  const warnings = [];
+  for (const entry of manual) {
+    if (entry.lunchMoneySource !== 'manual' || entry.recurringId != null ||
+        entry.modelTreatment !== 'projected' || entry.date <= today) continue;
+    const name = payeeKey(entry.description);
+    const cents = Math.round(entry.amount * 100);
+    if (name.length < 3 || !cents) continue;
+    let best;
+    for (const candidate of recurring) {
+      if (candidate.modelTreatment !== 'projected' || candidate.accountKey !== entry.accountKey ||
+          candidate.date !== entry.date) continue;
+      const other = Math.round(candidate.amount * 100);
+      const gap = Math.abs(cents - other);
+      if (!other || gap * 10 > Math.min(Math.abs(cents), Math.abs(other))) continue;
+      const payee = payeeKey(candidate.description);
+      const exact = name === payee;
+      if (!exact && !(Math.min(name.length, payee.length) >= 5 &&
+          (name.startsWith(payee) || payee.startsWith(name)) &&
+          Math.min(name.length, payee.length) >= 0.8 * Math.max(name.length, payee.length))) continue;
+      if (!best || (exact && !best.exact) || (exact === best.exact && gap < best.gap)) {
+        best = { entry, candidate, gap, exact };
+      }
+    }
+    if (best) warnings.push(best);
+  }
+  return warnings;
 }

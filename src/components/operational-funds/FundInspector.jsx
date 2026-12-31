@@ -1,3 +1,4 @@
+import FundPlanning from './FundPlanning';
 import { fundMaximum } from './fundFormState';
 import { Badge, Box, Button, Heading, HStack, Progress, Text, VStack, useColorModeValue } from '@chakra-ui/react';
 import { allocationStatus } from '../../forecastDetail';
@@ -65,6 +66,9 @@ export function FundFunding({ fund, state, entries, categories, tags, schedule }
       : fundMaximum(fund) != null ? 'Maximum fund balance ' + money(fundMaximum(fund)) : 'Unlimited'} />}
     {fund.fundType === 'operating' && fund.rolloverMode !== 'none' && fund.accumulationCapCents != null &&
       <Line label="Existing growth limit per period" value={money(fund.accumulationCapCents)} />}
+    {fund.fundType === 'operating' && Object.entries(fund.monthlyAmounts || {}).sort().map(([month, amount]) =>
+      <Line key={month} label={new Date(2000, Number(month) - 1, 1).toLocaleString('en-US', { month: 'long' }) + ' per period'} value={money(amount)} />)}
+    <FundPlanning fund={fund} state={state} today={schedule?.today} />
     <Line label="Categories" value={names(fund.categoryIds, categories)} />
     <Line label="Tags" value={names(fund.tagIds, tags)} />
     {!!fund.categoryIds?.length && !!fund.tagIds?.length && <Line label="Match" value={fund.matchMode === 'all' ? 'Category and tag' : 'Category or tag'} />}

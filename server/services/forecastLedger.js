@@ -4,6 +4,10 @@ import { getDatabase, withTransaction } from '../db/database.js';
 import { observeLedger } from '../domain/forecastSnapshot.js';
 import { getDateInTimezone } from '../domain/periods.js';
 
+export function forecastEnd(accountKey, end) {
+  return (loadBaseline(accountKey)?.verifiedFuture || []).reduce((last, item) => item.date > last ? item.date : last, end);
+}
+
 export function forecastStart(accountKey, start) {
   const base = loadBaseline(accountKey);
   if (base) return base.start < start ? base.start : start;
@@ -20,8 +24,8 @@ export function forecastLedger(account, transactions, anchor, timezone, observed
     if (base && anchor >= base.day) {
       const saved = getForecastValidation(account.key);
       if (start > base.start || observedAt < saved.savedAt) throw Error('A new baseline was saved. Refresh the forecast.');
-      const { events, issues } = rollForward(base, transactions, anchor);
-      const baseline = { day: base.day, verifiedAt: saved.verifiedAt, workingBalanceCents: saved.workingBalanceCents, issues };
+      const { events, issues, verifiedFuture } = rollForward(base, transactions, anchor);
+      const baseline = { day: base.day, verifiedAt: saved.verifiedAt, workingBalanceCents: saved.workingBalanceCents, issues, ...(verifiedFuture.length && { verifiedFuture }) };
       return { account: { ...account, baseline }, transactions: events, validation: baseline, balanceUncertain: issues.length > 0 };
     }
     const snapshot = db.prepare('SELECT * FROM forecast_snapshots WHERE account_key=?').get(account.key);

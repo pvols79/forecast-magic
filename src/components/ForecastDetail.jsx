@@ -1,4 +1,4 @@
-import { balanceWalkthrough, dailyMovement, periodOpening } from '../forecastDetail';
+import { balanceWalkthrough, dailyMovement, periodOpening, recurringWarnings } from '../forecastDetail';
 import {
   Badge, Box, Heading, HStack, Table, Tbody, Td, Text, Th, Thead, Tr, VStack, useColorModeValue,
 } from '@chakra-ui/react';
@@ -6,7 +6,9 @@ import { formatCurrency } from '../utils';
 
 const money = cents => formatCurrency((cents || 0) / 100);
 const signed = amount => `${amount > 0 ? '+' : ''}${formatCurrency(Number(amount || 0))}`;
-const decision = event => event.priorId
+const decision = event => event.verifiedEarly && event.balanceInference === 'baseline'
+  ? 'Already reconciled · no additional cash effect'
+  : event.priorId
   ? 'Updates LM #' + event.priorId + ' (' + money(event.priorCents) + ')'
   : ({
   opening: event.balanceInference === 'since-baseline' ? 'Change since reconciliation' : event.type === 'recurring-projected' ? 'Missing recurring occurrence → opening adjustment'
@@ -39,6 +41,7 @@ const ForecastDetail = ({ projection, account }) => {
   const visibleEvents = events.filter(event => event.modelTreatment !== 'outside-horizon');
   const lmEvents = visibleEvents.filter(event => event.type !== 'recurring-projected');
   const recurringEvents = visibleEvents.filter(event => event.type === 'recurring-projected');
+  const warnings = recurringWarnings(lmEvents, recurringEvents, opening.date);
   const fundRoots = projection.operationalFunds || [];
   const funds = fundRoots.flatMap(root => [{ ...root, displayName: root.name }, ...(root.children || []).map(child => ({ ...child, displayName: `${root.name} → ${child.name}` }))]);
   const allocations = projection.dailyBalances.flatMap(day => (day.operationalFundAnnotations || []).map(row => ({ ...row, date: day.date })));
@@ -76,6 +79,13 @@ const ForecastDetail = ({ projection, account }) => {
         {line('Adjusted LM balance', money(adjusted), true)}
         {line('Working balance minus adjusted LM', signed(difference / 100))}
       </Section>}
+      {!!opening.baseline?.verifiedFuture?.length && <Section title="Future-dated transactions already included in baseline">
+        <Text fontSize="sm">Verified {opening.baseline.verifiedAt}. The LM date identifies the obligation. Only changes since verification affect working cash.</Text>
+        <ReportTable headers={['LM date / transaction', 'Current status', 'Included', 'Change']} rows={opening.baseline.verifiedFuture.map(row => [
+          `${row.date} · #${row.id} · ${row.description || 'Transaction'} (${row.bankStatus} at verification)`,
+          row.status + (row.replacementId ? ' · LM #' + row.replacementId : ''), signed(row.cents / 100), signed(row.changeCents / 100),
+        ])} />
+      </Section>}
       {opening.baseline?.issues?.map(issue => <Text key={issue} fontSize="sm">{issue}</Text>)}
       <Heading size="md" mt={5} mb={2}>2. Bills and income through today</Heading>
       <Text fontSize="sm" mb={2}>Unmatched occurrences stay in the forecast until matched. Future activity applies on its scheduled date.</Text>
@@ -90,7 +100,7 @@ const ForecastDetail = ({ projection, account }) => {
       {projection.fundsComplete === false && <Text fontWeight="bold">Incomplete fund data. Available cash may be overstated.</Text>}
       <HStack justify="space-between" bg={totalBg} p={4} borderRadius="md" mt={3}><Heading size="sm">Available to Spend Today</Heading><Text fontSize="2xl" fontWeight="bold">{formatCurrency(opening.availableToSpend)}</Text></HStack>
       <Text fontSize="xs" color="gray.500" mt={3}>LM balance {formatCurrency(opening.syncedAccountBalance)} · Updated {account?.lastUpdated || 'not supplied by Lunch Money'}. Calculated: {new Date(projection.generatedAt).toLocaleString()}.</Text>
-      <Text fontSize="xs" color="gray.500">LM activity queried {projection.queryStartDate} through {projection.queryEndDate}. Future activity affects its scheduled date, not today. The model checks at least 90 days even when the chart shows less.</Text>
+      <Text fontSize="xs" color="gray.500">LM activity queried {projection.queryStartDate} through {projection.queryEndDate}. Future commitments affect their scheduled dates. Verified early activity is already included. The model checks at least 90 days even when the chart shows less.</Text>
     </Box>
     <Box bg={bg} borderWidth="1px" borderRadius="md" p={{ base: 4, lg: 5 }}>
       <Heading size="md" mb={3}>Transaction and fund details</Heading>
@@ -103,12 +113,19 @@ const ForecastDetail = ({ projection, account }) => {
       </Section>
       <Section title={`Lunch Money transactions · ${lmEvents.length} records, including future-dated`}>
         <Text fontSize="sm" color="gray.500" mt={2}>The model applies outstanding activity once. Audit annotations do not change these amounts. The amount column shows the full transaction. Today’s impact shows only the change applied to the starting balance.</Text>
+        {warnings.map(({ entry, candidate }) => <Box key={entry.transactionId} my={2} px={3} py={2}
+          borderLeftWidth="3px" borderColor="orange.400" fontSize="sm">
+          <Text fontWeight="semibold">Possible duplicate · {entry.date}</Text>
+          <Text>Manual · {entry.description} · {signed(entry.amount)} (LM #{entry.transactionId})</Text>
+          <Text>Recurring · {candidate.description} · {signed(candidate.amount)} (#{candidate.recurringId})</Text>
+          <Text>Both count. Check whether these are separate transactions.</Text>
+        </Box>)}
         <ReportTable headers={['Activity / source', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(lmEvents)} />
       </Section>
       <Section title={`Recurring forecasts · ${recurringEvents.length} supplied missing occurrences`}>
         <ReportTable headers={['Occurrence', 'Model treatment', 'Amount', 'Today’s impact']} rows={eventRows(recurringEvents)} />
         <Heading size="sm" mt={4}>Recurring schedule decisions</Heading>
-        <Text fontSize="sm">Lunch Money can list the scheduled date and the linked payment date separately. Only projected amounts affect the forecast again. Today’s impact excludes future dates.</Text>
+        <Text fontSize="sm">Lunch Money can list the scheduled date and the linked payment date separately. Only projected amounts affect the forecast again. Future commitments affect cash on their scheduled dates.</Text>
         <ReportTable headers={['Occurrence', 'Model treatment', 'Scheduled amount', 'Today’s impact']} rows={(projection.recurringOccurrences || []).map(row => {
           const event = recurringEvents.find(event => String(event.recurringId) === String(row.recurringId) && event.date === row.date);
           const treatment = event ? decision(event) : row.status === 'matched' ? `Linked payment${row.transactionId ? ` · LM #${row.transactionId}` : ''} · no extra projection`

@@ -20,7 +20,7 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
 
   const maximum = fundMaximum(value);
   const invalidMaximum = value.fundType === 'operating' && maximum != null &&
-    (maximum === '' || maximum < value.allocationCents);
+    (maximum === '' || maximum < Math.max(value.allocationCents, ...Object.values(value.monthlyAmounts || {})));
 
   const handleSubmit = event => {
     event.preventDefault();
@@ -97,6 +97,31 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
           </FormControl>
         )}
 
+        {value.fundType === 'operating' && (
+          <Box as="details">
+            <Box as="summary" cursor="pointer" fontWeight="medium">Monthly overrides ({Object.keys(value.monthlyAmounts || {}).length})</Box>
+            <ChakraText fontSize="sm" my={2}>Set an amount per allocation for any month. The allocation date determines the month. Blank uses the regular amount. Zero skips funding. Repeats each year.</ChakraText>
+            <Box display="grid" gridTemplateColumns="repeat(3, minmax(0, 1fr))" gap={3}>
+              {months.map((name, index) => {
+                const month = String(index + 1).padStart(2, '0');
+                return <FormControl key={month}>
+                  <FormLabel fontSize="sm">{name}</FormLabel>
+                  <Input type="number" min={0} step="0.01" placeholder="Default"
+                    value={dollars(value.monthlyAmounts?.[month])}
+                    onChange={event => {
+                      const next = { ...value.monthlyAmounts };
+                      const amount = cents(event.target.value);
+                      if (amount == null) delete next[month];
+                      else next[month] = amount;
+                      set('monthlyAmounts', next);
+                    }} />
+                </FormControl>;
+              })}
+            </Box>
+          </Box>
+        )}
+        {value.fundType === 'reserved' && <ChakraText fontSize="sm">Reserved funds are manual. A goal tracks progress. Use a sinking fund for automatic contributions.</ChakraText>}
+
         {value.fundType === 'reserved' && (
           <HStack align="start">
             <FormControl isRequired>
@@ -150,7 +175,9 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
           <FormControl>
             <FormLabel>Last eligible allocation date (optional)</FormLabel>
             <Input type="date" value={value.allocationEndDate || ''} onChange={event => set('allocationEndDate', event.target.value || null)} />
-            <ChakraText fontSize="sm">Leave blank to continue indefinitely. Ending contributions keeps the remaining balance.</ChakraText>
+            <ChakraText fontSize="sm">{value.fundType === 'sinking'
+              ? 'Funding stops at the goal or after this date, whichever comes first. The last payment is reduced to fit. Spending below the goal can restart funding before the deadline.'
+              : 'Leave blank to keep scheduling holds. Carryover rules still apply after the last allocation.'}</ChakraText>
           </FormControl>
         )}
 
@@ -213,7 +240,7 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
                       <NumberInputField aria-label="Maximum fund balance in dollars" placeholder="Amount in dollars" />
                     </NumberInput>
                     <ChakraText fontSize="sm">Includes the next allocation. Any excess returns to Available to Spend.</ChakraText>
-                    {invalidMaximum && <ChakraText color="red.500" fontSize="sm">Enter at least the scheduled allocation.</ChakraText>}
+                    {invalidMaximum && <ChakraText color="red.500" fontSize="sm">Cover the largest scheduled allocation, including monthly overrides.</ChakraText>}
                   </FormControl>
                 )}
                 {value.accumulationCapCents != null && (

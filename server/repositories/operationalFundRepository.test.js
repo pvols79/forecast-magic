@@ -626,7 +626,10 @@ it('migrates an existing capped fund without changing its reservation or histori
       VALUES (1, 'plaid:1', 'Fuel', 12500, 'weekly', 1, 'capped', 7500, '2026-08-03', 'now', 'now');
       INSERT INTO operational_fund_allocation_history VALUES (1,'2026-08-10','2026-08-16',12500,7500);
       INSERT INTO operational_fund_current_state VALUES (1,'2026-08-10','2026-08-16',12500,7500,19000,'2026-08-11','now');`);
-    db.exec(fs.readFileSync(new URL('021_operating_limits.sql', migrations), 'utf8'));
+    for (const name of fs.readdirSync(migrations).filter(name => name.endsWith('.sql') && name >= '021').sort()) {
+      db.exec(fs.readFileSync(new URL(name, migrations), 'utf8'));
+    }
+    expect(db.prepare('SELECT monthly_amounts FROM operational_funds').get().monthly_amounts).toBe('{}');
     expect(db.prepare('SELECT * FROM operational_funds').get()).toMatchObject({
       rollover_mode: 'capped', rollover_cap_cents: 7500, accumulation_cap_cents: null, opening_cap_cents: null,
     });
@@ -741,3 +744,25 @@ it.each([[100, 300], [450, 650], [650, 800], [800, 800]])(
     expect(actual.currentReservedCents).toBe(expected * 100);
   }
 );
+
+it('forecasts seasonal holds, honors zero and preserves posted amounts across edits', async () => {
+  const item = repository.create(fund({ createdOn: '2026-08-31', monthlyAmounts: { '09': 22000, '10': 0 },
+    rolloverMode: 'full', openingCapCents: 30000 }));
+  const service = new OperationalFundService(repository, { getTransactions: async () => [] });
+  const project = day => service.getProjection(item.accountKey, day, '2026-11-02');
+  const first = await project('2026-08-31');
+  const boundary = date => first.days.find(day => day.date === date).boundaryAnnotations[0];
+  expect(boundary('2026-09-07')).toMatchObject({ allocationCents: 22000, carryInCents: 8000, reservedDeltaCents: 22000 });
+  expect(boundary('2026-10-05').allocationCents).toBe(0);
+  expect(boundary('2026-11-02').allocationCents).toBe(15000);
+  expect((await project('2026-09-07')).currentFunds[0].allocationCents).toBe(22000);
+  repository.update(item.id, { monthlyAmounts: { '09': 27000 } });
+  const edited = await project('2026-09-07');
+  expect(edited.currentFunds[0].allocationCents).toBe(22000);
+  expect(edited.days.find(day => day.date === '2026-09-14').boundaryAnnotations[0].allocationCents).toBe(27000);
+  expect(() => repository.update(item.id, { monthlyAmounts: { '09': 31000 } })).toThrow(/cover/);
+  for (const monthlyAmounts of [{ '13': 0 }, { '02': -5 }, { '04': 0.5 }, []]) {
+    expect(() => repository.update(item.id, { monthlyAmounts })).toThrow(/Monthly/);
+  }
+  expect(repository.update(item.id, { monthlyAmounts: {} }).monthlyAmounts).toEqual({});
+});

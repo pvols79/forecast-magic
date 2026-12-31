@@ -6,7 +6,7 @@ export function matchOccurrences(expected, payments) {
   const pairs = [];
   for (const occurrence of expected) {
     for (const payment of payments) {
-      const distance = Math.abs(Date.parse(occurrence.date) - Date.parse(payment.date));
+      const distance = Math.abs(Date.parse(occurrence.date) - Date.parse(payment.recurringDate ?? payment.date));
       if (distance <= 3 * 86400000) pairs.push({ occurrence, payment, distance });
     }
   }

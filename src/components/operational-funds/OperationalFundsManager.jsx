@@ -227,7 +227,7 @@ const OperationalFundsManager = ({ accountKey, currentStates, days, onChanged })
               </Box>)}
             </Box>}
                 </TabPanel>
-                <TabPanel px={0} maxH="50vh" overflow="auto"><FundFunding fund={selected} state={state} entries={entries} categories={categories} tags={tags} schedule={schedule} /></TabPanel>
+                <TabPanel px={0} maxH="50vh" overflow="auto"><FundFunding key={activeId + ":" + revision} fund={selected} state={state} entries={entries} categories={categories} tags={tags} schedule={schedule} /></TabPanel>
               </TabPanels>
             </Tabs>
             {!showArchived && <HStack flexWrap="wrap" bg={mutedBg} p={2}>

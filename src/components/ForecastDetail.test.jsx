@@ -62,3 +62,19 @@ it('shows planned holds without hypothetical balances and keeps savings openings
   for (const value of ['Dining', '-$200.00', 'Depends on spending', '$350.00']) expect(html).toContain(value);
   for (const value of ['$4,348.35', '$4,548.35']) expect(html).not.toContain(value);
 });
+
+it('explains early activity and warns about an unlinked manual paycheck without merging it', () => {
+  const date = '2025-01-01';
+  const endDate = '2025-01-02';
+  const account = { key: 'plaid:1', balance: 500, baseline: { day: date, verifiedAt: date + 'T12:00:00Z',
+    workingBalanceCents: 48000, issues: [], verifiedFuture: [{ id: '8', date: endDate, cents: -2000,
+      description: 'Sample bill', status: 'Replaced', replacementId: '9', bankStatus: 'pending', changeCents: 0 }] } };
+  const pay = { accountKey: account.key, date: endDate, transactionId: 12, amount: 200, type: 'future',
+    description: 'Sample payroll', lunchMoneySource: 'manual' };
+  const ledger = projectCashFlow([account], [pay, { ...pay, transactionId: undefined, amount: 220, type: 'recurring-projected', recurringId: 5 }],
+    account.key, 1, { anchorDate: date, endDate });
+  const projection = applyOperationalFunds(ledger);
+  const html = renderToStaticMarkup(<ChakraProvider><ForecastDetail account={account} projection={projection} /></ChakraProvider>);
+  for (const value of ['Future-dated transactions already included', 'Sample bill', 'Replaced · LM #9', 'Both count']) expect(html).toContain(value);
+  expect(projection.dailyBalances.at(-1).balance).toBe(900);
+});

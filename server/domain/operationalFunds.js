@@ -142,6 +142,7 @@ const contributionForBoundary = (fund, remainingCents, date, anchorDate) => {
   if (fund.allocationEndDate && date > fund.allocationEndDate) return 0;
   if (fund.scheduleStartedOn && date <= fund.scheduleStartedOn) return 0;
   if (allocationModeFor(fund) !== 'scheduled') return 0;
+  if (fundTypeFor(fund) === 'operating') return fund.monthlyAmounts?.[date.slice(5, 7)] ?? fund.allocationCents;
   if (fundTypeFor(fund) !== 'sinking' || fund.targetCents == null) return fund.allocationCents;
   return Math.min(fund.allocationCents, Math.max(0, fund.targetCents - remainingCents));
 };
