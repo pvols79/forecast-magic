@@ -187,6 +187,7 @@ function App() {
 
   const handleLogout = async () => {
     await logoutAdmin();
+    if (authStatus.multiUser) return window.location.replace('/signin');
     setAuthStatus(await getAuthStatus());
     setIsAdminView(false);
     setActivePage('forecast');
@@ -269,11 +270,12 @@ function App() {
                 view={isAdminView && authStatus?.isAdmin ? 'admin' : 'household'}
               />
             )}
+            {authStatus?.multiUser && <Button as="a" href="/security" size="sm">Security</Button>}
             <ViewModeControl
               authStatus={authStatus}
               isAdminView={isAdminView}
               onAdminView={() => setIsAdminView(true)}
-              onHouseholdView={() => { setIsAdminView(false); setActivePage('forecast'); }}
+              onHouseholdView={() => { if (authStatus.multiUser) return window.location.assign('/household'); setIsAdminView(false); setActivePage('forecast'); }}
               onLogin={handleLogin}
               onLogout={handleLogout}
             />
@@ -325,6 +327,7 @@ function App() {
               <Button colorScheme={activePage === 'forecast' ? 'blue' : 'gray'} variant={activePage === 'forecast' ? 'solid' : 'ghost'} onClick={() => setActivePage('forecast')}>Forecast</Button>
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'detail' ? 'blue' : 'gray'} variant={activePage === 'detail' ? 'solid' : 'ghost'} onClick={() => setActivePage('detail')}>Forecast Detail</Button>}
               <Button colorScheme={activePage === 'funds' ? 'blue' : 'gray'} variant={activePage === 'funds' ? 'solid' : 'ghost'} onClick={() => setActivePage('funds')}>Funds</Button>
+              {isAdminView && authStatus?.isAdmin && authStatus.oauthEnabled && <Button as="a" href="/oauth/connections" variant="ghost">Connected Applications</Button>}
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'workflow' ? 'blue' : 'gray'} variant={activePage === 'workflow' ? 'solid' : 'ghost'} onClick={() => setActivePage('workflow')}>Admin Workflow</Button>}
             </HStack>}
             {selectedAccount && ['forecast', 'detail'].includes(activePage) && !loading && <ForecastConfidence onRefresh={handleGenerateProjection} key={selectedAccountId} account={selectedAccount} projection={projection?.forecastDetail} error={error} />}

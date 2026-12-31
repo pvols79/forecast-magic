@@ -7,7 +7,7 @@ export function getForecastValidation(accountKey) {
     json_extract(baseline_json, '$.day') AS baselineDay, working_balance_cents AS workingBalanceCents, evidence_reason AS reason
     FROM forecast_validations WHERE account_key=? ORDER BY id DESC LIMIT 1`).get(accountKey) || null;
 }
-export function recordForecastValidation({ accountKey, verifiedAt, workingBalanceCents, reason, confirmedReconciled }, baseline = null) {
+export function recordForecastValidation({ accountKey, verifiedAt, workingBalanceCents, reason, confirmedReconciled }, baseline = null, approval = null) {
   const time = Date.parse(verifiedAt);
   if (!/^plaid:\d+$/.test(accountKey || '') || !Number.isFinite(time) ||
       !/(Z|[+-]\d\d:\d\d)$/.test(verifiedAt) || time > Date.now() ||
@@ -16,6 +16,7 @@ export function recordForecastValidation({ accountKey, verifiedAt, workingBalanc
     throw Object.assign(new Error('Account, timestamp with timezone, exact working balance in cents, explicit reconciliation confirmation and evidence reason are required.'), { status: 400 });
   }
   return withTransaction(() => {
+    approval?.check();
     const previous = getForecastValidation(accountKey);
     if (previous && time < Date.parse(previous.verifiedAt)) throw Object.assign(new Error('A newer validation already exists.'), { status: 409 });
     if (previous && time === Date.parse(previous.verifiedAt)) {
@@ -24,8 +25,11 @@ export function recordForecastValidation({ accountKey, verifiedAt, workingBalanc
       }
       return { ...previous, accountKey, affectsBalance: Boolean(previous.baselineDay) };
     }
-    getDatabase().prepare(`INSERT INTO forecast_validations(account_key,verified_at,saved_at,working_balance_cents,evidence_reason,baseline_json)
-      VALUES(?,?,?,?,?,?)`).run(accountKey, verifiedAt, new Date().toISOString(), workingBalanceCents, reason.trim(), baseline && JSON.stringify(baseline));
+    getDatabase().prepare(`INSERT INTO forecast_validations(account_key,verified_at,saved_at,working_balance_cents,evidence_reason,baseline_json,approved_by,oauth_grant_id)
+      VALUES(?,?,?,?,?,?,?,?)`).run(accountKey, verifiedAt, new Date().toISOString(), workingBalanceCents, reason.trim(), baseline && JSON.stringify(baseline),
+        approval?.name ?? null, approval?.grantId ?? null);
+    if (approval) getDatabase().prepare('INSERT INTO fm_events(name,event,created) VALUES(?,?,?)')
+      .run(approval.name, 'Approved OAuth checkpoint for ' + accountKey, Date.now());
     return { ...getForecastValidation(accountKey), accountKey, affectsBalance: Boolean(baseline) };
   });
 }
@@ -35,7 +39,7 @@ export function loadBaseline(key) {
   return row?.baseline_json ? JSON.parse(row.baseline_json) : null;
 }
 
-export async function captureBaseline(input, service) {
+export async function captureBaseline(input, service, approval = null) {
   const { accountKey, verifiedAt, startDate, included } = input;
   const day = getDateInTimezone(new Date(verifiedAt), service.settingsRepository.get('timezone') || 'UTC');
   if (startDate > day || Date.parse(day) - Date.parse(startDate) > 366 * 86400000) throw Error('Invalid evidence range.');
@@ -46,5 +50,5 @@ export async function captureBaseline(input, service) {
       new Set(rows.map(r => r.id)).size !== rows.length || rows.some(r => expected.get(r.id) !== r.cents)) {
     throw Error('The live LM register differs from the reconciled IDs or amounts. Recheck before saving.');
   }
-  return recordForecastValidation(input, { start: startDate, day, rows });
+  return recordForecastValidation(input, { start: startDate, day, rows }, approval);
 }

@@ -69,7 +69,7 @@ export class OperationalFundService {
       .sort((a, b) => b.date.localeCompare(a.date) || String(a.transactionId).localeCompare(String(b.transactionId)));
   }
 
-  async getProjection(accountKey, anchorDate, endDate) {
+  async getProjection(accountKey, anchorDate, endDate, { persist = true } = {}) {
     const listed = this.repository.listByAccount(accountKey, { includeDisabled: false });
     const funds = listed.filter(fund => !fund.parentId || listed.some(parent => parent.id === fund.parentId)).map(fund => ({ ...fund, recordedAllocationHistory: this.repository.getAllocationHistory(fund.id) }));
     if (funds.length === 0) {
@@ -114,6 +114,7 @@ export class OperationalFundService {
       endDate,
     });
 
+    if (!persist) return projection;
     for (const state of projection.currentFunds) {
       if (state.allocationMode === 'scheduled' && state.periodType !== 'all-time') {
         this.repository.saveAllocationHistory(state.id, state.allocationHistory);

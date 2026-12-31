@@ -41,7 +41,7 @@ export const requireAdmin = (request, response, next) => {
   return response.status(401).json({ error: 'Admin access is required.' });
 };
 
-const tokensMatch = (provided, expected) => {
+export const tokensMatch = (provided, expected) => {
   const providedDigest = crypto.createHash('sha256').update(String(provided || '')).digest();
   const expectedDigest = crypto.createHash('sha256').update(String(expected || '')).digest();
   return crypto.timingSafeEqual(providedDigest, expectedDigest);
@@ -51,7 +51,7 @@ export const createRequireBearerToken = (
   expectedToken,
   { configurationName = 'API', allowAdmin = false } = {}
 ) => (request, response, next) => {
-  if (allowAdmin && config.adminPassword && request.isAdmin) return next();
+  if (allowAdmin && (request.user || config.adminPassword) && request.isAdmin) return next();
   if (!expectedToken) {
     return response.status(503).json({ error: `${configurationName} access is not configured.` });
   }

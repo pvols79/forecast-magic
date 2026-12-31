@@ -10,6 +10,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 
 ## Features
 
+- [Multi-user access with mandatory MFA and private household forecasts](docs/public-access.md)
 - Single-account cash-flow projection
 - Actual, pending, future-dated, and recurring Lunch Money activity
 - Recurring occurrence matching and missed-recurring protection
@@ -22,6 +23,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - Read-only financial health audits across Lunch Money, Capital One exports, n8n alerts, and Forecast Magic reservations
 - Independent balance validation saved by a reconciliation chat; forecasts continue from live LM data
 - REST and MCP interfaces for conversational troubleshooting and automation
+- [Optional native OAuth for MCP clients](docs/oauth.md)
 - On-demand Admin or Household Daily Financial Highlight PDFs with share, download, and print actions
 - Persistent SQLite configuration for use across browsers and machines
 - Light and dark modes
@@ -42,7 +44,7 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 - npm
 - A Lunch Money API key
 
-Reconciliation takes place in the dedicated chat. Its authenticated write connection can call `record_forecast_validation` after an explicitly authorized completed reconciliation. The forecast starts at that working balance and applies subsequent LM activity automatically. See [baseline rules](docs/reconciliation_workflow.md). The former in-app evidence-upload workflow is retired; stored evidence remains preserved.
+Reconcile in ChatGPT using live LM queries and the [owner-confirmed checkpoint workflow](docs/oauth.md). Historical evidence remains stored. The owner reviews every proposed baseline before it affects forecasts.
 
 ## Install
 
@@ -197,11 +199,10 @@ The Daily Highlight also includes a read-only count and summary of High- and Med
 
 ## Financial Health Audit
 
-`POST /api/financial-audit/runs` creates an immutable, account-scoped health snapshot. It compares current Lunch Money data with optional Capital One CSV and n8n alert evidence, reports stale or missing imports, transaction changes, tag compliance, duplicate candidates, source totals, Fund reservations, missed-recurring adjustments, and any unexplained balance difference.
-
-The audit is advisory and non-destructive. It does not connect directly to Plaid, change Lunch Money, hide unresolved transactions from the forecast, or automatically resolve findings. Missing bank transactions are asserted only when current Capital One evidence covers the date being checked.
-
-The same read-only capabilities are available to compatible conversational clients through the Streamable HTTP MCP endpoint at `/mcp`. Use the dedicated `AUDIT_READ_TOKEN`; evidence uploads use a separate `AUDIT_INGEST_TOKEN` that should never be given to ChatGPT. See [Financial Health Audit](docs/financial_audit.md) for setup, REST examples, n8n integration, MCP tools, security boundaries, and ChatGPT connectivity constraints.
+Reconcile bank files in ChatGPT using [live Lunch Money reads](docs/financial_audit.md).
+[Scoped OAuth](docs/oauth.md) supports owner-confirmed forecast checkpoints.
+Legacy snapshots remain available for historical review. Evidence upload and new
+server-side audit runs have been retired, including n8n evidence ingestion.
 
 The Share Report menu requests a fresh PDF for the selected account and active Admin or Household view. It can open the native file-share sheet, download the PDF, or open the browser print dialog. The PDF is streamed from memory and uses the same report model as the JSON API.
 

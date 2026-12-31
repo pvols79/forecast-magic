@@ -3,6 +3,7 @@ import { LunchMoneyReadService, reconciliationGuidance } from './lunchMoneyReadS
 
 const setup = () => {
   const lunchMoney = {
+    settingsRepository: { get: () => 'America/Chicago' },
     getManualAccounts: vi.fn(async () => []),
     getPlaidAccounts: vi.fn(async () => [{ key: 'plaid:1', balance: 100 }]),
     getCategories: vi.fn(async () => [{ id: 8, name: 'Food' }]),
@@ -20,6 +21,7 @@ const query = { accountKey: 'plaid:1', startDate: '2026-10-01', endDate: '2026-1
 describe('Live Lunch Money audit reads', () => {
   it('provides the audit requirements in reference and transaction responses', async () => {
     const { service } = setup();
+    expect((await service.getReferenceData()).timezone).toBe('America/Chicago');
     expect((await service.getReferenceData()).guidance).toEqual(reconciliationGuidance);
     expect((await service.getTransactions(query)).guidance).toEqual(reconciliationGuidance);
     for (const key of ['auditScope', 'coverage', 'reconciliationLedger',
