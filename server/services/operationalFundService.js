@@ -99,7 +99,7 @@ export class OperationalFundService {
     const listed = this.repository.listByAccount(accountKey, { includeDisabled: false });
     const funds = listed.filter(fund => !fund.parentId || listed.some(parent => parent.id === fund.parentId)).map(fund => ({ ...fund, recordedAllocationHistory: this.repository.getAllocationHistory(fund.id) }));
     if (funds.length === 0) {
-      return { currentFunds: [], currentReservedCents: 0, days: [] };
+      return { noActiveFunds: true, currentFunds: [], currentReservedCents: 0, days: [] };
     }
 
     const checkpoints = new Map();

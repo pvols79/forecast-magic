@@ -27,6 +27,7 @@ import { applyOperationalFunds } from './availableToSpend';
 import { addDays } from '../server/domain/periods';
 import { getNinetyDayLow } from './forecastDetail';
 import ForecastDetail from './components/ForecastDetail';
+import { checkForecast } from './forecastIntegrity';
 import ForecastConfidence from './components/ForecastConfidence';
 import {
   clearApiKey, getApiErrorMessage, getAuthStatus,
@@ -231,7 +232,9 @@ function App() {
         ninetyDayLow: getNinetyDayLow(fullProjection.dailyBalances, startDate),
         account: ledger.account,
         forecastDetail: {
-          ...selectedProjection, validation: ledger.validation, balanceUncertain: ledger.balanceUncertain, gapCents: ledger.gapCents, queryStartDate: ledger.startDate || queryStartDate, queryEndDate: modelEndDate,
+          ...selectedProjection, timezone: settings.timezone,
+          integrity: isAdminView && authStatus?.isAdmin ? checkForecast(fullProjection, modelEndDate) : null,
+          validation: ledger.validation, balanceUncertain: ledger.balanceUncertain, gapCents: ledger.gapCents, queryStartDate: ledger.startDate || queryStartDate, queryEndDate: modelEndDate,
           timings: ledger.timings && { ...ledger.timings, browser: performance.now() - received,
             elapsed: Date.now() - Date.parse(requestedAt) },
           requestedAt, generatedAt: new Date().toISOString(),
@@ -243,7 +246,7 @@ function App() {
     } finally {
       if (requestId === projectionRequest.current) setLoading(false);
     }
-  }, [accounts, fundRefresh, isAdminView, projectionHorizon, selectedAccountId, settings?.timezone]);
+  }, [accounts, authStatus?.isAdmin, fundRefresh, isAdminView, projectionHorizon, selectedAccountId, settings?.timezone]);
 
   useEffect(() => {
     if (selectedAccountId && accounts.length > 0) handleGenerateProjection();

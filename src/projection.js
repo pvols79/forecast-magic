@@ -1,6 +1,6 @@
 import { satisfiedProjections } from './recurringMatch.js';
-import { format, lastDayOfMonth } from 'date-fns';
 import { isUnreflectedTransaction } from './transactionBalance.js';
+const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 
 
 
@@ -82,6 +82,11 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
 
   projectedTransactions.sort((a, b) => new Date(a.date) - new Date(b.date));
 
+  const byDate = new Map();
+  for (const event of projectedTransactions) {
+    if (!byDate.has(event.date)) byDate.set(event.date, []);
+    byDate.get(event.date).push(event);
+  }
   const dailyBalances = [];
   const negativeBalanceAlerts = [];
   const syncedAccountBalance = parseFloat(selectedAccount.balance);
@@ -114,8 +119,8 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
       prevDay.setUTCDate(d.getUTCDate() - 1);
 
       keyEvents.push({
-        date: getUTCDateString(lastDayOfMonth(prevDay)),
-        description: `Monthly Subtotal (${format(prevDay, 'MMMM yyyy')})`,
+        date: getUTCDateString(prevDay),
+        description: `Monthly Subtotal (${monthLabel.format(prevDay)})`,
         amount: monthlyChange,
         monthlyCredit: monthlyCredit,
         monthlyDebit: monthlyDebit,
@@ -128,7 +133,7 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
       currentMonth = dayMonth;
     }
     
-    const todaysTransactions = projectedTransactions.filter(t => t.date === dateStr);
+    const todaysTransactions = byDate.get(dateStr) || [];
 
     todaysTransactions.forEach(t => {
         currentBalance = (Math.round(currentBalance * 100) + Math.round(t.amount * 100)) / 100;
@@ -153,7 +158,7 @@ export const projectCashFlow = (accounts, cashFlowEvents, selectedAccountId, pro
   // Add subtotal for the last month in the projection
   keyEvents.push({
     date: getUTCDateString(projectionEndDate),
-    description: `Monthly Subtotal (${format(projectionEndDate, 'MMMM yyyy')})`,
+    description: `Monthly Subtotal (${monthLabel.format(projectionEndDate)})`,
     amount: monthlyChange,
     monthlyCredit: monthlyCredit,
     monthlyDebit: monthlyDebit,

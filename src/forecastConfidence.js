@@ -54,7 +54,10 @@ export function assessForecastConfidence({ account, projection, error, now = Dat
   if (overlaps) deduct(15, overlaps + ' possible duplicate' + (overlaps === 1 ? '' : 's'));
   if (stale.length) deduct(10, stale.length + ' stale placeholder' + (stale.length === 1 ? '' : 's'));
   if (base && !(age >= 0 && age <= reviewDays * day)) deduct(10, 'Reconciliation overdue');
-  if (projection.fundsComplete !== true) deduct(5, 'Incomplete fund data');
+  if (projection.integrity?.issue) {
+    deduct(40, projection.integrity.issue);
+    guidance = 'Refresh and check Forecast Detail before relying on the projected balances.';
+  } else if (projection.fundsComplete !== true) deduct(5, 'Incomplete fund data');
   const reliable = score >= 90 && !issues.length;
   const rating = reliable ? 'Reliable' : score >= 70 ? 'Review' : 'Low confidence';
   return { score, rating, difference, guidance, color: reliable ? 'green' : score >= 70 ? 'yellow' : 'red',

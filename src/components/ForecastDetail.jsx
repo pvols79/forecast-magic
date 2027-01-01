@@ -57,6 +57,7 @@ const ForecastDetail = ({ projection, account }) => {
   const bg = useColorModeValue('white', 'gray.700');
   const totalBg = useColorModeValue('blue.50', 'blue.900');
   if (!projection?.openingBalance) return null;
+  const { integrity } = projection;
   const opening = projection.openingBalance;
   const events = projection.eventDecisions || [];
   const visibleEvents = events.filter(event => event.modelTreatment !== 'outside-horizon');
@@ -120,7 +121,7 @@ const ForecastDetail = ({ projection, account }) => {
       {line('Total reserved including sub-funds', signed(-opening.reservedOperationalFunds), true)}
       {projection.fundsComplete === false && <Text fontWeight="bold">Incomplete fund data. Available cash may be overstated.</Text>}
       <HStack justify="space-between" bg={totalBg} p={4} borderRadius="md" mt={3}><Heading size="sm">Available to Spend Today</Heading><Text fontSize="2xl" fontWeight="bold">{formatCurrency(opening.availableToSpend)}</Text></HStack>
-      <Text fontSize="xs" color="gray.500" mt={3}>LM balance {formatCurrency(opening.syncedAccountBalance)} · Updated {account?.lastUpdated || 'not supplied by Lunch Money'}. Calculated: {new Date(projection.generatedAt).toLocaleString()}.</Text>
+      <Text fontSize="xs" color="gray.500" mt={3}>LM balance {formatCurrency(opening.syncedAccountBalance)} · Updated {account?.lastUpdated || 'not supplied by Lunch Money'}. Calculated {new Date(projection.generatedAt).toLocaleString("en-US", { timeZone: projection.timezone })} {projection.timezone}.</Text>
       <Text fontSize="xs" color="gray.500">LM activity queried {projection.queryStartDate} through {projection.queryEndDate}. Future commitments affect their scheduled dates. Verified early activity is already included. The model checks at least 90 days even when the chart shows less.</Text>
     </Box>
     <Box bg={bg} borderWidth="1px" borderRadius="md" p={{ base: 4, lg: 5 }}>
@@ -184,6 +185,13 @@ const ForecastDetail = ({ projection, account }) => {
           `${row.date} · ${row.name}`, row.sourceFundName || row.name, money(row.coveredCents), money(row.restoredCents),
         ])} />
       </Section>
+      {integrity && <Box py={3} borderTopWidth="1px">
+        <Heading size="sm">Daily balance checks</Heading>
+        {integrity.issue ? <Text role="alert" color="red.500">{integrity.date && integrity.date + ' · '}{integrity.issue}
+          {integrity.difference != null && ' · Difference ' + money(integrity.difference)}</Text>
+          : <Text>Cash activity, fund holds and Available to Spend agree across {integrity.days} days through {integrity.end}.</Text>}
+        <Text fontSize="sm">Checks the arithmetic using loaded data. Missing transactions or incorrect categories can still affect the result.</Text>
+      </Box>}
       {projection.timings && <Section title="Refresh performance">
         <Text fontSize="sm">Times overlap. Total includes the separate recurring request, network and calculation through chart preparation.</Text>
         {Object.entries({ elapsed: 'Total before rendering', total: 'Ledger and funds server request',
