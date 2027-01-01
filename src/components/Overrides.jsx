@@ -18,7 +18,10 @@ function Editor({ data, edit, close, run, busy }) {
   const [preview,setPreview] = useState(null);
   const eligible = data.eligible.filter(e => edit.id ? e.id === edit.id : !data.rows.some(r => r.id === e.id && r.status !== 'Reset'));
   const source = eligible.find(e => e.id === id);
-  const options = [...new Map(eligible.map(e => [String(e.recurringId),e.name])).entries()].sort((a,b) => a[1].localeCompare(b[1]));
+  const options = [...new Map([...eligible].sort((a,b) => b.originalDate.localeCompare(a.originalDate))
+    .map(e => [String(e.recurringId), e])).entries()]
+    .map(([key,e]) => [key, [e.name, e.note || money(e.originalCents) + ' · ' + dateText(e.originalDate)].join(' · ')])
+    .sort((a,b) => a[1].localeCompare(b[1]));
   const payload = source && { accountKey:source.accountKey, id, revision:source.revision, expectedCents:source.originalCents,
     skip, reason, date:skip || !date ? undefined : date,
     amountCents:skip || !amount ? undefined : Math.sign(source.originalCents) * Math.round(Number(amount)*100) };
@@ -31,7 +34,7 @@ function Editor({ data, edit, close, run, busy }) {
       <SimpleGrid columns={{ base:1, md:2 }} spacing={3}>
         <FormControl><FormLabel>Recurring item</FormLabel><Select value={item} isDisabled={!!edit.id} placeholder="Select income or expense"
           onChange={e => { setItem(e.target.value); setId(''); }}>
-          {options.map(([key,name]) => <option key={key} value={key}>{name} · #{key}</option>)}
+          {options.map(([key,name]) => <option key={key} value={key}>{name}</option>)}
         </Select></FormControl>
         <FormControl><FormLabel>Occurrence</FormLabel><Select value={id} isDisabled={!item || !!edit.id} placeholder="Select date and amount" onChange={e => setId(e.target.value)}>
           {eligible.filter(e => String(e.recurringId) === item).sort((a,b) => a.originalDate.localeCompare(b.originalDate))

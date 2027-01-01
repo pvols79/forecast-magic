@@ -478,8 +478,12 @@ export class LunchMoneyService {
         const record = result.status.find(r => r.accountKey === o.accountKey && r.recurringId === o.recurringId && r.originalDate === o.date);
         return record ? { ...o, overrideStatus: record.status, overrideDate: record.effectiveDate, overrideCents: record.effectiveCents, skipped: record.skip } : o;
       }),
-      ...(inspect && { status: result.status, originals: events.filter(e => !fulfilled.has(e)).map(e =>
-        ({ ...e, cadence: cadence(items.find(i => i.id === e.recurringId)) })) }),
+      ...(inspect && { status: result.status, originals: events.filter(e => !fulfilled.has(e)).map(e => {
+        const item = items.find(i => i.id === e.recurringId);
+        const note = [item.overrides?.notes, item.notes, item.transaction_criteria?.notes, item.note]
+          .find(value => typeof value === 'string' && value.trim());
+        return { ...e, cadence: cadence(item), note: note?.trim() || null };
+      }) }),
     };
   }
 

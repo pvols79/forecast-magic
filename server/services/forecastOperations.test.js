@@ -224,3 +224,14 @@ it('surfaces complete stored fields even when zero or disabled', async () => {
   expect(result.funds[0]).toEqual({...f,status:'disabled'});
   expect(result.funds[0]).toMatchObject({active:false,monthlyAmounts:{'12':0},targetCents:null});
 });
+
+it('distinguishes recurring schedules with the same payee by their Lunch Money notes', async () => {
+  lm.get.mockResolvedValue({ recurring: [
+    { ...item, overrides: { notes: '  Home  ' } },
+    { ...item, id:8, notes:'Cabin' },
+    { ...item, id:9, notes:' ' },
+  ] });
+  const { eligible } = await call('list_overrides');
+  expect(eligible.filter(e => e.originalDate === dates[0]).map(e => [e.recurringId,e.name,e.note]))
+    .toEqual([[7,'Utility','Home'],[8,'Utility','Cabin'],[9,'Utility',null]]);
+});
