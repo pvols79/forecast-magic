@@ -40,7 +40,7 @@ export const createLunchMoneyRouter = (service = new LunchMoneyService()) => {
   router.get('/recurring', async (request, response) => response.json(
     request.query.includeOccurrences === 'true'
       ? await service.getRecurringData(request.query.startDate, request.query.endDate, { forecast: true })
-      : { events: await service.getRecurring(request.query.startDate, request.query.endDate) }
+      : { events: (await service.getRecurringData(request.query.startDate, request.query.endDate, { forecast: true, persist: false })).events }
   ));
   return router;
 };

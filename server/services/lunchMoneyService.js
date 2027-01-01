@@ -1,3 +1,5 @@
+import { addDays } from '../domain/periods.js';
+import { applyOverrides, versions, todayFor, cadence } from './overrides.js';
 import { getDatabase } from '../db/database.js';
 import { forecastLedger, forecastStart, forecastEnd } from './forecastLedger.js';
 import { matchOccurrences } from '../../src/recurringMatch.js';
@@ -138,6 +140,7 @@ export class LunchMoneyService {
       name: account.display_name || account.name,
       display_name: account.display_name || account.name,
       institution: account.institution_name,
+      currency: account.currency,
       balance: toNumber(account.balance),
       balanceUnavailable: account.balance == null || account.balance === '' || !Number.isFinite(Number(account.balance)),
       lastUpdated: account.balance_last_update || account.last_import || account.updated_at || null,
@@ -301,7 +304,7 @@ export class LunchMoneyService {
     };
   }
 
-  async getForecastLedger(key, start, end, anchor, read = this.getTransactions.bind(this)) {
+  async getForecastLedger(key, start, end, anchor, read = this.getTransactions.bind(this), persist = true) {
     const from = forecastStart(key, start);
     const observed = new Date().toISOString();
     const [accounts, transactions] = await Promise.all([
@@ -312,7 +315,7 @@ export class LunchMoneyService {
     if (!account) throw Object.assign(new Error('Selected account unavailable.'), { status: 404 });
     if (account.balanceUnavailable) throw Object.assign(new Error('Lunch Money did not provide a valid balance.'), { status: 502 });
     const ledger = forecastLedger(account, transactions.filter(t => t.accountKey === key), anchor,
-      this.settingsRepository.get('timezone'), observed, from);
+      this.settingsRepository.get('timezone'), observed, from, persist);
     return { ...ledger, startDate: from };
   }
 
@@ -419,12 +422,22 @@ export class LunchMoneyService {
     return true;
   }
 
-  async getRecurringData(startDate, endDate, { forecast = false } = {}) {
+  async getRecurringData(startDate, endDate, { forecast = false, inspect, persist = true } = {}) {
     // LM returns schedules across accounts. Re-query past misses until LM
     // resolves them, even after the ordinary lookback moves forward.
     const db = forecast && getDatabase();
     const prior = db && db.prepare('SELECT earliest_missing FROM forecast_recurring_window').get()?.earliest_missing;
     if (prior && prior < startDate) startDate = prior;
+    const requestedStart = startDate;
+    const requestedEnd = endDate;
+    const records = db ? versions(inspect).filter(r => r.status !== 'Reset' &&
+      (r.status !== 'Resolved' || r.originalDate >= startDate || r.date >= startDate)) : [];
+    for (const row of records) {
+      for (const d of [row.originalDate, row.date].filter(Boolean)) {
+        if (d < startDate) startDate = d;
+        if (d > endDate) endDate = d;
+      }
+    }
     const params = { start_date: startDate, end_date: endDate };
     let items;
     try {
@@ -436,15 +449,37 @@ export class LunchMoneyService {
       items = unwrapList(data, 'recurring_items');
     }
     const events = items.flatMap(item => this.normalizeRecurringItem(item));
-    if (db && (!prior || (prior >= startDate && prior <= endDate))) {
-      const earliest = events.map(event => event.date).sort()[0];
+    if (db && persist && (!prior || (prior >= startDate && prior <= endDate))) {
+      const earliest = events.filter(event => event.date >= requestedStart && event.date <= requestedEnd).map(event => event.date).sort()[0];
       if (!prior && earliest) db.prepare('INSERT OR IGNORE INTO forecast_recurring_window VALUES (1, ?)').run(earliest);
       else if (prior && earliest) db.prepare('UPDATE forecast_recurring_window SET earliest_missing=? WHERE earliest_missing=?').run(earliest, prior);
       else if (prior) db.prepare('DELETE FROM forecast_recurring_window WHERE earliest_missing=?').run(prior);
     }
+    const occurrences = items.flatMap(item => this.normalizeRecurringOccurrences(item));
+    if (!records.length && !inspect) return { events, occurrences };
+    const today = todayFor(this);
+    // Only fetch activity for the exception window, not the entire recurring lookback.
+    const bounds = records.flatMap(r => [r.originalDate, r.date].filter(Boolean));
+    if (inspect) bounds.push(today, requestedEnd);
+    bounds.sort();
+    const actuals = await this.getTransactions(addDays(bounds[0], -3), addDays(bounds.at(-1), 3), today);
+    const result = applyOverrides(this, items, events, records, actuals, today, persist);
+    const fulfilled = new Set();
+    for (const item of inspect ? items : []) {
+      const group = events.filter(e => e.recurringId === item.id && e.accountKey === inspect);
+      if (!group.length) continue;
+      const payments = actuals.filter(a => a.accountKey === inspect && a.recurringId === item.id &&
+        !group[0]?.foundTransactionIds.includes(a.transactionId));
+      for (const e of matchOccurrences(group, payments).keys()) fulfilled.add(e);
+    }
     return {
-      events,
-      occurrences: items.flatMap(item => this.normalizeRecurringOccurrences(item)),
+      events: result.events.filter(e => e.date <= requestedEnd && (e.date >= requestedStart || e.overrideRevision)),
+      occurrences: occurrences.filter(o => o.date <= requestedEnd).map(o => {
+        const record = result.status.find(r => r.accountKey === o.accountKey && r.recurringId === o.recurringId && r.originalDate === o.date);
+        return record ? { ...o, overrideStatus: record.status, overrideDate: record.effectiveDate, overrideCents: record.effectiveCents, skipped: record.skip } : o;
+      }),
+      ...(inspect && { status: result.status, originals: events.filter(e => !fulfilled.has(e)).map(e =>
+        ({ ...e, cadence: cadence(items.find(i => i.id === e.recurringId)) })) }),
     };
   }
 

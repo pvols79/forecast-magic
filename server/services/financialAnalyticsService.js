@@ -1,27 +1,12 @@
-import { applyOperationalFunds } from '../../src/availableToSpend.js';
-import { projectCashFlow } from '../../src/projection.js';
-import { selectUpcomingEvents } from '../../src/upcomingEvents.js';
+import { loadForecast, calculateForecast } from './forecastService.js';
 import {
   fundCards, summarizeCashPosition, summarizeOpeningReconciliation, summarizeUpcomingAttention,
   summarizeSpendingTrends, summarizeUnallocatedSpending,
 } from '../domain/financialAnalytics.js';
-import { addDays } from '../domain/periods.js';
 import { OperationalFundRepository } from '../repositories/operationalFundRepository.js';
 import { DuplicateReviewService } from './duplicateReviewService.js';
 import { LunchMoneyService } from './lunchMoneyService.js';
 import { OperationalFundService } from './operationalFundService.js';
-
-const addMonths = (dateString, months) => {
-  const [year, month, day] = dateString.split('-').map(Number);
-  const date = new Date(Date.UTC(year, month - 1, day));
-  date.setUTCMonth(date.getUTCMonth() + months);
-  return date.toISOString().slice(0, 10);
-};
-
-const recurringLookback = dateString => {
-  const [year, month] = dateString.split('-').map(Number);
-  return new Date(Date.UTC(year, month - 4, 1)).toISOString().slice(0, 10);
-};
 
 const normalizeView = view => view === 'household' ? 'household' : 'admin';
 
@@ -45,44 +30,12 @@ export class FinancialAnalyticsService {
       throw error;
     }
 
-    const projectionEndDate = addMonths(anchorDate, 6);
-    const transactionStartDate = recurringLookback(anchorDate) < addDays(anchorDate, -59)
-      ? recurringLookback(anchorDate)
-      : addDays(anchorDate, -59);
-    const loadLedger = async () => {
-      if (this.lunchMoney.getForecastLedger) return this.lunchMoney.getForecastLedger(accountKey, transactionStartDate, projectionEndDate, anchorDate);
-      const accounts = [...await this.lunchMoney.getManualAccounts(), ...await this.lunchMoney.getPlaidAccounts()];
-      return { account: accounts.find(a => a.key === accountKey),
-        transactions: await this.lunchMoney.getTransactions(transactionStartDate, projectionEndDate, anchorDate) };
-    };
-    const [{ account, transactions }, categories, recurringData, fundProjection] = await Promise.all([
-      loadLedger(),
+    const [input, categories] = await Promise.all([
+      loadForecast(this.lunchMoney, this.fundService, accountKey, anchorDate),
       this.lunchMoney.getCategories(),
-      this.lunchMoney.getRecurringData(recurringLookback(anchorDate), projectionEndDate, { forecast: true }),
-      this.fundService.getProjection(accountKey, anchorDate, projectionEndDate),
     ]);
-    const recurringEvents = recurringData.events;
-
-    if (!account) {
-      const error = new Error('Selected account was not found.');
-      error.status = 404;
-      throw error;
-    }
-
-    const ledgerProjection = projectCashFlow(
-      [account],
-      [...transactions, ...recurringEvents],
-      accountKey,
-      6,
-      { anchorDate }
-    );
-    const projection = applyOperationalFunds(ledgerProjection, fundProjection);
-    const currentFunds = fundProjection.currentFunds || [];
-    const upcomingEvents = selectUpcomingEvents(
-      ledgerProjection.keyEvents,
-      ledgerProjection.historicalMissedEvents,
-      anchorDate
-    );
+    const { account, transactions } = input;
+    const { projection, currentFunds, upcomingEvents } = calculateForecast(input);
 
     return {
       generatedAt: new Date().toISOString(),

@@ -161,9 +161,11 @@ const contributionForBoundary = (fund, remainingCents, date, anchorDate) => {
   if (fund.allocationEndDate && date > fund.allocationEndDate) return 0;
   if (fund.scheduleStartedOn && date <= fund.scheduleStartedOn) return 0;
   if (allocationModeFor(fund) !== 'scheduled') return 0;
-  if (fundTypeFor(fund) === 'operating') return fund.monthlyAmounts?.[date.slice(5, 7)] ?? fund.allocationCents;
-  if (fundTypeFor(fund) !== 'sinking' || fund.targetCents == null) return fund.allocationCents;
-  return Math.min(fund.allocationCents, Math.max(0, fund.targetCents - remainingCents));
+  const trial = fund.scenarioAllocation;
+  const proposed = trial && date >= trial.from && date <= trial.through ? trial.amountCents : undefined;
+  if (fundTypeFor(fund) === 'operating') return proposed ?? fund.monthlyAmounts?.[date.slice(5, 7)] ?? fund.allocationCents;
+  if (fundTypeFor(fund) !== 'sinking' || fund.targetCents == null) return proposed ?? fund.allocationCents;
+  return Math.min(proposed ?? fund.allocationCents, Math.max(0, fund.targetCents - remainingCents));
 };
 
 export const calculateCurrentFundState = (fund, checkpoint, transactions, anchorDate) => {

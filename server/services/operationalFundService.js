@@ -94,7 +94,7 @@ export class OperationalFundService {
       beforeCents, releasedCents, afterCents: beforeCents - releasedCents };
   }
 
-  async getProjection(accountKey, anchorDate, endDate, { persist = true, read = this.lunchMoneyService.getTransactions.bind(this.lunchMoneyService), metrics = {} } = {}) {
+  async getProjection(accountKey, anchorDate, endDate, { persist = true, grouped = false, capture, read = this.lunchMoneyService.getTransactions.bind(this.lunchMoneyService), metrics = {} } = {}) {
     const began = performance.now();
     const listed = this.repository.listByAccount(accountKey, { includeDisabled: false });
     const funds = listed.filter(fund => !fund.parentId || listed.some(parent => parent.id === fund.parentId)).map(fund => ({ ...fund, recordedAllocationHistory: this.repository.getAllocationHistory(fund.id) }));
@@ -139,6 +139,7 @@ export class OperationalFundService {
       endDate,
       anchorDate
     );
+    capture?.({ funds, checkpoints, transactions, accountKey, anchorDate, endDate });
     const compute = performance.now();
     const projection = projectOperationalFunds({
       replayCache: this.replayCache, metrics,
@@ -152,7 +153,7 @@ export class OperationalFundService {
 
     const writes = performance.now();
     metrics.model = writes - compute;
-    if (!persist) return projection;
+    if (!persist) return grouped ? rollUpFundProjection(projection, funds) : projection;
     const histories = new Map(funds.map(f => [f.id, f.recordedAllocationHistory]));
     for (const state of projection.currentFunds) {
       if (state.allocationMode === 'scheduled' && state.periodType !== 'all-time') {
