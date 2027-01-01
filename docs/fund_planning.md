@@ -23,9 +23,13 @@ Predictive planning starts off for every fund. In an operating fund's Settings, 
 - Monthly suggestions use up to 156 completed periods from the same register. A month needs observations from at least two years, a positive median at least 15% away from the suggested base, and at least 75% of observations on the same side of that base. The allocation date determines the month. These thresholds are heuristics. Missing data and category changes can skew them.
 - The optional 90-day preview compares new scheduled allocations only. It preserves existing overrides, skips removed dates and respects schedule end dates. It does not simulate purchases, releases, future rollover or an account balance. Review any maximum fund balance before editing settings.
 
-## PR9 · Planned final validation
+## Daily balance checks
 
-Verify multi-period corrections, exclusions, refunds, overspending, recurring and future-dated settlements, reconciliation and confidence together. Recheck long-horizon performance, terminology and documentation.
+In the admin view, Forecast Detail checks every calendar day through the chart end or day 90, whichever comes later. It rebuilds cash from the opening balance and transaction decisions, sums top-level holds once, and compares cash less holds with Available to Spend. A discrepancy lowers Forecast Confidence and shows the first affected date when available. A negative balance can still be arithmetically correct. Household responses omit private fund details, so this check runs only in the admin view.
+
+If a check fails, refresh, then compare the reported date with the daily balance table, linked recurring payments and fund register. Review the original Lunch Money categories and outstanding items before changing funding. A passing check cannot detect missing source transactions or prove that a future spending estimate is realistic.
+
+The calculation timestamp shows the installation's saved time zone. On first setup the browser supplies an IANA zone, falling back to UTC. SQLite stores one shared setting. A later browser or device change leaves it intact. Only an admin can replace an existing zone via the settings API. Calendar dates such as monthly subtotals keep their original day across time zones.
 
 ## Goal checks and the Projection tab
 
