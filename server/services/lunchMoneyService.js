@@ -482,7 +482,7 @@ export class LunchMoneyService {
         const item = items.find(i => i.id === e.recurringId);
         const note = [item.overrides?.notes, item.notes, item.transaction_criteria?.notes, item.note]
           .find(value => typeof value === 'string' && value.trim());
-        return { ...e, cadence: cadence(item), note: note?.trim() || null };
+        return { ...e, cadence: cadence(item), recurringDescription: item.description?.trim() || null, note: note?.trim() || null };
       }) }),
     };
   }

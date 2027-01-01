@@ -20,7 +20,12 @@ function Editor({ data, edit, close, run, busy }) {
   const source = eligible.find(e => e.id === id);
   const options = [...new Map([...eligible].sort((a,b) => b.originalDate.localeCompare(a.originalDate))
     .map(e => [String(e.recurringId), e])).entries()]
-    .map(([key,e]) => [key, [e.name, e.note || money(e.originalCents) + ' · ' + dateText(e.originalDate)].join(' · ')])
+    .map(([key,e]) => {
+      const detail = e.description && e.description !== e.name.trim()
+        ? e.description
+        : money(e.originalCents) + ' · ' + dateText(e.originalDate);
+      return [key, e.name + ' · ' + detail];
+    })
     .sort((a,b) => a[1].localeCompare(b[1]));
   const payload = source && { accountKey:source.accountKey, id, revision:source.revision, expectedCents:source.originalCents,
     skip, reason, date:skip || !date ? undefined : date,

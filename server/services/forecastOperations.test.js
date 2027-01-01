@@ -235,3 +235,14 @@ it('distinguishes recurring schedules with the same payee by their Lunch Money n
   expect(eligible.filter(e => e.originalDate === dates[0]).map(e => [e.recurringId,e.name,e.note]))
     .toEqual([[7,'Utility','Home'],[8,'Utility','Cabin'],[9,'Utility',null]]);
 });
+
+it('keeps recurring descriptions separate from the payee even with empty notes', async () => {
+  lm.get.mockResolvedValue({ recurring: [
+    { ...item, description:' Home ', notes:'' },
+    { ...item, id:8, description:'Cabin', notes:'' },
+    { ...item, id:9, description:' ', notes:'Other' },
+  ] });
+  const { eligible } = await call('list_overrides');
+  expect(eligible.filter(e => e.originalDate === dates[0]).map(e => [e.recurringId,e.name,e.description]))
+    .toEqual([[7,'Utility','Home'],[8,'Utility','Cabin'],[9,'Utility',null]]);
+});

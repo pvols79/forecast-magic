@@ -120,7 +120,8 @@ export async function manageOverrides(lm, op, input) {
   const data = await lm.getRecurringData(today, end, { forecast: true, inspect: accountKey, persist: false });
   const eligible = data.originals.filter(e => e.accountKey === accountKey && e.date >= today && e.date <= end &&
     !data.status.some(r => r.id === e.id && r.status === 'Resolved'))
-    .map(e => ({ id: e.id, accountKey, recurringId: e.recurringId, name: e.description, note: e.note, originalDate: e.date,
+    .map(e => ({ id: e.id, accountKey, recurringId: e.recurringId, name: e.description,
+      description: e.recurringDescription, note: e.note, originalDate: e.date,
       originalCents: cents(e), cadence: e.cadence, revision: all.find(r => r.id === e.id)?.revision ?? 0 }));
   if (op === 'list') {
     const filter = r => input.recurringId == null || String(r.recurringId) === String(input.recurringId);
