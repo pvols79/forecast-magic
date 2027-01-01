@@ -1,3 +1,4 @@
+import { recurringMonth } from './recurringMonth.js';
 import { z } from 'zod';
 import { forecastRead } from './forecastRead.js';
 import { manageOverrides, reject } from './overrides.js';
@@ -36,6 +37,7 @@ export const operations = {
   explain_forecast:op('/forecast/explanation',{ ...range, eventId:optional(id), fundId:optional(fundId) },'Explain daily balances and contributing decisions.'),
   list_forecast_assumptions:op('/forecast/assumptions',{ accountKey, runId:optional(z.uuid()) },'Read funding rules and their owners.'),
   run_forecast_scenario:op('/forecast/scenarios',{ accountKey, runId:z.uuid(), changes:z.array(change).max(25) },'Simulate cash or one-time recurring changes on a pinned forecast without saving.',null,'post'),
+  get_recurring_month:op('/recurring/month',{ accountKey, month:optional(z.string().regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/)) },'Read one effective recurring month (YYYY-MM), including linked payments, skips, overrides and totals.','month'),
   list_overrides:op('/overrides',{ accountKey, recurringId:optional(z.coerce.number().int()) },'List overrides, review flags and eligible future occurrences.','list'),
   get_override_history:op('/overrides/history',{ accountKey, id:optional(id) },'Read prior versions and resolution evidence.','history'),
   preview_override:op('/overrides/preview',patch,'Preview balance changes versus current forecast in signed cents.','preview','post'),
@@ -51,6 +53,7 @@ export async function execute(name, raw, actor, lm = new LunchMoneyService()) {
   if (!parsed.success) reject('Invalid forecast input. Check dates, IDs and signed integer cents.',400);
   const input = parsed.data;
   if (input.accountKey && actor.accounts && !actor.accounts.includes(input.accountKey)) reject('Permission denied.',403);
+  if (operation.action === 'month') return recurringMonth(lm,input);
   if (operation.action) return manageOverrides(lm,operation.action,input);
   const result = await forecastRead(name,input,actor.id,lm);
   if (result.accounts && actor.accounts) result.accounts = result.accounts.filter(a => actor.accounts.includes(a.accountKey));

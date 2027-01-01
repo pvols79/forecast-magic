@@ -153,7 +153,7 @@ const ForecastDetail = ({ projection, account }) => {
           const treatment = row.overrideStatus === 'Active' ? (row.skipped ? 'Skipped by override' :
             'Override · ' + row.overrideDate + ' · ' + signed(row.overrideCents / 100))
             : row.overrideStatus === 'Resolved' ? 'Override fulfilled by linked activity'
-            : row.overrideStatus === 'Needs Review' ? 'Override suspended · check Overrides'
+            : row.overrideStatus === 'Needs Review' ? 'Override suspended · check Recurring'
             : event ? decision(event) : row.status === 'matched' ? `Linked payment${row.transactionId ? ` · LM #${row.transactionId}` : ''} · no extra projection`
             : row.status === 'missing' ? 'No prediction: nearby found transaction satisfies this occurrence (within 3 days)' : 'Scheduled date only · LM reports no missing payment';
           return [`${row.date} · ${row.description} · #${row.recurringId}`, treatment, signed(row.amount), signed(event?.todayImpact)];

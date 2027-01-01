@@ -38,6 +38,31 @@ export function summary(row) {
     differenceCents: effective(row) - (row.currentCents ?? row.originalCents) };
 }
 
+export function linkPayments(item, rows, actuals, account) {
+  const belongs = a => account ? a.accountKey === account : rows.some(r => r.accountKey === a.accountKey);
+  const matches = item.matches || item;
+  const dates = [...new Set([...rows.map(r => r.originalDate),...(matches.expected_occurrence_dates || matches.occurrences || []).map(x => x.date || x),
+    ...(matches.missing_transaction_dates || matches.missing_dates_within_range || [])])].map(date => ({ date }));
+  const payments = (matches.found_transactions || matches.transactions_within_range || []).map(p => {
+    const transactionId = p.transaction_id ?? p.id;
+    const actual = actuals.find(a => belongs(a) && a.transactionId != null && String(a.transactionId) === String(transactionId));
+    return { transactionId, date: actual?.date ?? p.date, recurringDate: p.date,
+      amountCents: actual ? cents(actual) : p.amount == null ? null : -Math.round(Number(p.to_base ?? p.amount) * 100) };
+  });
+  for (const a of actuals) {
+    if (String(a.recurringId) === String(item.id) && belongs(a) &&
+        !payments.some(p => String(p.transactionId) === String(a.transactionId))) {
+      payments.push({ transactionId: a.transactionId, date: a.date, amountCents: cents(a) });
+    }
+  }
+  const linked = matchOccurrences(dates, payments);
+  const used = new Set(linked.values());
+  const moved = rows.filter(r => r.date && !dates.some(d => d.date === r.originalDate && linked.has(d)))
+    .map(row => ({ date: row.date, row }));
+  const secondary = matchOccurrences(moved, payments.filter(p => !used.has(p)));
+  return { dates, linked, secondary, moved, payments };
+}
+
 // Associate payments once against the original schedule before considering moved dates.
 export function applyOverrides(lm, items, events, records, actuals, today, persist) {
   const status = [];
@@ -46,26 +71,7 @@ export function applyOverrides(lm, items, events, records, actuals, today, persi
     const rows = records.filter(r => String(item.id) === String(r.recurringId));
     if (!rows.length) continue;
     const occurrences = lm.normalizeRecurringOccurrences(item);
-    const matches = item.matches || item;
-    const dates = [...new Set([...rows.map(r => r.originalDate),...(matches.expected_occurrence_dates || matches.occurrences || []).map(x => x.date || x),
-      ...(matches.missing_transaction_dates || matches.missing_dates_within_range || [])])].map(date => ({ date }));
-    const payments = (matches.found_transactions || matches.transactions_within_range || []).map(p => {
-      const transactionId = p.transaction_id ?? p.id;
-      const actual = actuals.find(a => rows.some(r => r.accountKey === a.accountKey) && a.transactionId != null && String(a.transactionId) === String(transactionId));
-      return { transactionId, date: actual?.date ?? p.date, recurringDate: p.date,
-        amountCents: actual ? cents(actual) : p.amount == null ? null : -Math.round(Number(p.to_base ?? p.amount) * 100) };
-    });
-    for (const a of actuals) {
-      if (String(a.recurringId) === String(item.id) && rows.some(r => r.accountKey === a.accountKey) &&
-          !payments.some(p => String(p.transactionId) === String(a.transactionId))) {
-        payments.push({ transactionId: a.transactionId, date: a.date, amountCents: cents(a) });
-      }
-    }
-    const linked = matchOccurrences(dates, payments);
-    const used = new Set(linked.values());
-    const moved = rows.filter(r => r.date && !dates.some(d => d.date === r.originalDate && linked.has(d)))
-      .map(row => ({ date: row.date, row }));
-    const secondary = matchOccurrences(moved, payments.filter(p => !used.has(p)));
+    const { dates, linked, secondary, moved } = linkPayments(item, rows, actuals);
     for (const row of rows) {
       const occurrence = occurrences.find(o => o.accountKey === row.accountKey && o.date === row.originalDate);
       const event = events.find(e => e.accountKey === row.accountKey && e.id === row.id);

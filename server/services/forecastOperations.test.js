@@ -138,6 +138,7 @@ it('isolates read and write MCP catalogs and serves offline inventory via SDK', 
       const names = (await client.listTools()).tools.map(t=>t.name);
       expect(names.includes('create_override')).toBe(write);
       expect(names.includes('get_forecast')).toBe(!write);
+      expect(names.includes('get_recurring_month')).toBe(!write);
       if (!write) expect((await client.callTool({name:'list_funds',arguments:{accountKey}})).structuredContent.total).toBe(0);
     } finally { await client.close(); await server.close(); }
   }
@@ -245,4 +246,64 @@ it('keeps recurring descriptions separate from the payee even with empty notes',
   const { eligible } = await call('list_overrides');
   expect(eligible.filter(e => e.originalDate === dates[0]).map(e => [e.recurringId,e.name,e.description]))
     .toEqual([[7,'Utility','Home'],[8,'Utility','Cabin'],[9,'Utility',null]]);
+});
+
+const monthView = month => call('get_recurring_month',{month});
+it('moves one occurrence between months, preserves neighbors and restores the original', async () => {
+  const saved = await call('create_override',change);
+  const before = writes();
+  const dec = await monthView();
+  expect(dec.month).toBe('2026-12');
+  expect(dec.rows).toMatchObject([{ date:'2026-12-31',originalDate:dates[0],expectedCents:-4000,editable:true }]);
+  expect(dec.totals.projectedNet).toBe(-4000);
+  expect((await monthView('2027-01')).rows).toHaveLength(0);
+  expect((await monthView('2027-02')).rows).toMatchObject([{expectedCents:-2500}]);
+  expect(writes()).toBe(before);
+  await call('reset_override',{id:change.id,revision:saved.revision});
+  expect((await monthView('2027-01')).rows).toMatchObject([{originalDate:dates[0],expectedCents:-2500,editable:true}]);
+  expect((await monthView()).rows).toHaveLength(0);
+});
+
+it('shows posted and pending matches once, protects them and separates scheduled income', async () => {
+  const days = ['2026-12-01','2026-12-08','2026-12-15','2026-12-22'];
+  item.matches = { expected_occurrence_dates:days, missing_transaction_dates:days.slice(1),
+    found_transactions:[{date:'2026-12-02',transaction_id:10}] };
+  item.description = 'Home';
+  actuals = [
+    { type:'actual', date:'2026-12-02',transactionId:10,amount:-24 },
+    { type:'pending', date:days[1],transactionId:11,amount:-22 },
+    { type:'future', date:days[3],transactionId:12,amount:100 },
+    { type:'actual', date:days[2],transactionId:13,amount:-20,accountKey:'plaid:2' },
+  ].map(a => ({accountKey,recurringId:7,...a}));
+  const result = await monthView();
+  expect(result.rows.map(r=>r.status)).toEqual(['Posted','Pending','Overdue','Scheduled']);
+  expect(result.rows.every(r=>!r.editable && r.description==='Home')).toBe(true);
+  expect(result.totals.actual.expenses).toBe(4600);
+  expect(result.totals.remaining.income).toBe(10000);
+  expect(result.totals.projectedNet).toBe(2900);
+  await expect(monthView('2026-13')).rejects.toThrow('Invalid');
+});
+
+it('shows skipped items without reserving money and suspends conflicting edits', async () => {
+  const saved = await call('create_override',{id:change.id,revision:0,expectedCents:-2500,skip:true});
+  const result = await monthView('2027-01');
+  expect(result.rows[0].status).toBe('Skipped');
+  expect(result.totals.projectedNet).toBe(0);
+  await call('update_override',{...change,date:undefined,revision:saved.revision});
+  item.transaction_criteria.amount = 27;
+  const review = await monthView('2027-01');
+  expect(review.rows[0].status).toBe('Needs Review');
+  expect(review.totals.projectedNet).toBe(-2700);
+});
+
+it('retains the original identity after a moved payment settles on its new date', async () => {
+  await call('create_override',change);
+  vi.setSystemTime(new Date('2027-01-03T12:00:00Z'));
+  item.matches = {expected_occurrence_dates:dates.slice(1),missing_transaction_dates:dates.slice(1),
+    found_transactions:[{date:change.date,transaction_id:54}]};
+  actuals = [{transactionId:54, date:change.date, amount:-40, accountKey, recurringId:7,type:'actual'}];
+  expect((await monthView('2026-12')).rows).toMatchObject([
+    {id:change.id,originalDate:dates[0],date:change.date,status:'Posted',actualCents:-4000,editable:false},
+  ]);
+  expect((await monthView('2027-01')).rows).toHaveLength(0);
 });

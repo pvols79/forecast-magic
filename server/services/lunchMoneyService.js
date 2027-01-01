@@ -422,15 +422,16 @@ export class LunchMoneyService {
     return true;
   }
 
-  async getRecurringData(startDate, endDate, { forecast = false, inspect, persist = true } = {}) {
+  async getRecurringData(startDate, endDate, { forecast = false, inspect, persist = true, monthly = false } = {}) {
     // LM returns schedules across accounts. Re-query past misses until LM
     // resolves them, even after the ordinary lookback moves forward.
     const db = forecast && getDatabase();
     const prior = db && db.prepare('SELECT earliest_missing FROM forecast_recurring_window').get()?.earliest_missing;
-    if (prior && prior < startDate) startDate = prior;
+    if (!monthly && prior && prior < startDate) startDate = prior;
     const requestedStart = startDate;
     const requestedEnd = endDate;
     const records = db ? versions(inspect).filter(r => r.status !== 'Reset' &&
+      (!monthly || [r.originalDate,r.date].some(d => d >= startDate && d <= endDate)) &&
       (r.status !== 'Resolved' || r.originalDate >= startDate || r.date >= startDate)) : [];
     for (const row of records) {
       for (const d of [row.originalDate, row.date].filter(Boolean)) {
@@ -460,10 +461,11 @@ export class LunchMoneyService {
     const today = todayFor(this);
     // Only fetch activity for the exception window, not the entire recurring lookback.
     const bounds = records.flatMap(r => [r.originalDate, r.date].filter(Boolean));
-    if (inspect) bounds.push(today, requestedEnd);
+    if (inspect) bounds.push(monthly ? requestedStart : today, requestedEnd);
     bounds.sort();
     const actuals = await this.getTransactions(addDays(bounds[0], -3), addDays(bounds.at(-1), 3), today);
     const result = applyOverrides(this, items, events, records, actuals, today, persist);
+    if (monthly) return { items, occurrences, events, actuals, status: result.status };
     const fulfilled = new Set();
     for (const item of inspect ? items : []) {
       const group = events.filter(e => e.recurringId === item.id && e.accountKey === inspect);

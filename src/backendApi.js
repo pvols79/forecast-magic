@@ -112,3 +112,6 @@ export const changeOverride = async (action, payload) => {
   if (action === 'update') return (await api.put(path, payload)).data;
   return (await api.post(path + (action === 'create' ? '' : '/' + action), payload)).data;
 };
+
+export const loadRecurringMonth = async (accountKey, month) =>
+  (await api.get('/v2/recurring/month', { params: { accountKey, month } })).data;
