@@ -1,3 +1,5 @@
+import { draftGoal } from "./planningCalculations";
+import { dateText, money } from "./FundTable";
 import { useEffect, useState } from 'react';
 import {
   Box, Button, Checkbox, CheckboxGroup, FormControl, FormLabel, HStack, Input,
@@ -9,7 +11,7 @@ import { changeCarry, fundMaximum, createFundFormValue, toggleSinkingAutoAllocat
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
-const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fund, onSave, onCancel, saving }) => {
+const OperationalFundForm = ({ today, state, accountKey, categories, tags = [], funds = [], fund, onSave, onCancel, saving }) => {
   const [value, setValue] = useState(() => createFundFormValue(accountKey, fund));
 
   useEffect(() => setValue(createFundFormValue(accountKey, fund)), [fund, accountKey]);
@@ -63,6 +65,7 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
 
   const setSinkingAutoAllocation = enabled => setValue(current => toggleSinkingAutoAllocation(current, enabled));
 
+  const plan = draftGoal(value, fund, state, today);
   const showPeriod = value.fundType === 'operating' || (value.fundType === 'sinking' && value.allocationMode === 'scheduled');
 
   return (
@@ -185,6 +188,19 @@ const OperationalFundForm = ({ accountKey, categories, tags = [], funds = [], fu
           </FormControl>
         )}
 
+        {plan && <Box role="status" fontSize="sm" borderWidth="1px" borderRadius="md" p={3}>
+          {plan.tooFar ? <ChakraText>Deadline is beyond the planning range.</ChakraText> :
+            !plan.gap ? <ChakraText>Goal already funded.</ChakraText> :
+            plan.shortfall ? <>
+              <ChakraText fontWeight="bold" color="red.500">{money(plan.shortfall)} short by {dateText(value.allocationEndDate)}.</ChakraText>
+              <ChakraText>{plan.required != null
+                ? <>Allocate {money(plan.required)} on each of the {plan.slots} remaining dates. </>
+                : 'No scheduled allocations remain before or on the deadline. '}
+                {plan.alternative && <>At {money(value.allocationCents)} per period, extend the deadline to {dateText(plan.alternative)}. </>}
+                You can save this plan and cover the gap manually.</ChakraText>
+            </> : <ChakraText>On track to reach the goal on {dateText(plan.reached)}.</ChakraText>}
+          <ChakraText>Estimate assumes no further spending or manual adjustments.</ChakraText>
+        </Box>}
         {showPeriod && (
           <FormControl>
             <FormLabel>Allocation Period</FormLabel>

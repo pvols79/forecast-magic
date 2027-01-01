@@ -26,3 +26,9 @@ Predictive planning starts off for every fund. In an operating fund's Settings, 
 ## PR9 · Planned final validation
 
 Verify multi-period corrections, exclusions, refunds, overspending, recurring and future-dated settlements, reconciliation and confidence together. Recheck long-horizon performance, terminology and documentation.
+
+## Goal checks and the Projection tab
+
+When editing a scheduled sinking fund, setting both a goal and a last eligible allocation date shows a live estimate. It uses the fund's own current balance, changes to opening money and the eligible dates after today. A red shortfall includes the amount needed per allocation and, where possible, an alternative deadline at the current rate. These are independent options. You can save a shortfall and make a manual contribution later. The estimate assumes no further purchases or manual contributions.
+
+Projection shows today's fund balance and the next 90 days using saved settings and known activity. Select a parent for the combined balance or a subfund for its own balance. The shaded line shows the balance left in that fund each day. Operating funds assume unspent money follows the saved rollover rules, so unlimited rollover can grow if future purchases are unknown. The account forecast continues budgeting for future operating spending. Predictive planning suggestions stay separate until you change the saved settings.

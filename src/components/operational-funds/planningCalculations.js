@@ -49,3 +49,33 @@ export function goalPlan(fund, state, today) {
   return { gap, reached, slots, shortfall: Math.max(0, gap - slots * fund.allocationCents),
     required: end && slots ? Math.ceil(gap / slots) : null };
 }
+
+// Use the current balance once. Only the change in opening money is new.
+export function draftGoal(value, saved, state, today) {
+  if (value.fundType !== 'sinking' || value.allocationMode !== 'scheduled' ||
+      !value.active || !value.allocationEndDate || value.targetCents == null ||
+      !today || (saved?.id && !state)) return null;
+  const own = state?.ownRemainingCents ?? state?.remainingCents ?? 0;
+  const remainingCents = Math.max(0, own + (value.initialBalanceCents ?? 0) - (saved?.initialBalanceCents ?? 0));
+  const plan = goalPlan(value, { remainingCents }, today);
+  if (plan?.shortfall && value.allocationCents > 0) {
+    plan.alternative = goalPlan({ ...value, allocationEndDate: null }, { remainingCents }, today)?.reached;
+  }
+  return plan;
+}
+
+export function fundSeries(days, id) {
+  if (!days?.length) return [];
+  const points = [];
+  for (let i = 0; i <= 90; i++) {
+    const day = days[i];
+    if (!day || day.date !== addDays(days[0].date, i)) return [];
+    const roots = day.operationalFunds || [];
+    const item = roots.find(root => root.id === id) ??
+      roots.flatMap(root => root.children || []).find(child => child.id === id);
+    // A cumulative operating hold is not the balance available to this fund.
+    if (!Number.isSafeInteger(item?.remainingCents)) return [];
+    points.push({ date: day.date, cents: item.remainingCents, grouped: !!item.children?.length });
+  }
+  return points;
+}
