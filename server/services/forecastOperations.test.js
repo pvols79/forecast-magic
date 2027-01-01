@@ -307,3 +307,37 @@ it('retains the original identity after a moved payment settles on its new date'
   ]);
   expect((await monthView('2027-01')).rows).toHaveLength(0);
 });
+
+it('pairs early variable bills and late payments without duplicating posting days or stealing January', async () => {
+  vi.setSystemTime(new Date('2026-12-31T12:00:00Z'));
+  const schedule = (id,payee,amount,expected,found) => ({
+    ...item, id, transaction_criteria:{plaid_account_id:1,payee,amount},
+    matches:{expected_occurrence_dates:expected,missing_transaction_dates:[],
+      found_transactions:found.map(([date,transaction_id])=>({date,transaction_id}))},
+  });
+  lm.get.mockResolvedValue({recurring:[
+    schedule(1,'Mortgage',2043.79,['2026-12-01','2027-01-01'],[['2026-12-11',11],['2026-12-31',31]]),
+    schedule(2,'Utility',200,['2026-12-20'],[['2026-12-15',15]]),
+    schedule(3,'Utility',1.25,['2026-12-19'],[['2026-12-15',16]]),
+  ]});
+  actuals = [[1,11,11,-2043.79],[1,31,31,-2043.79],[2,15,15,-173.33],[3,16,15,-1.25]]
+    .map(([recurringId,transactionId,day,amount])=>({accountKey,recurringId,transactionId,
+      date:'2026-12-'+day,amount,type:'actual',lunchMoneySource:day===31?'manual':'plaid',
+      balanceTreatment:day===31?'unreflected':'included'}));
+  const dec = await monthView();
+  expect(dec.rows.map(r=>[r.date,r.actual?.transactionId,r.status])).toEqual([
+    ['2026-12-01',11,'Posted'],['2026-12-19',16,'Posted'],['2026-12-20',15,'Posted']]);
+  expect(dec.totals.remaining.expenses).toBe(0);
+  expect(dec.totals.actual.expenses).toBe(221837);
+  expect(dec.totals.expected.expenses).toBe(224504);
+  expect((await monthView('2027-01')).rows).toMatchObject([{status:'Pending',actual:{transactionId:31}}]);
+});
+
+it('does not clear an explicitly missing payment with a distant link or guess between two links', async () => {
+  item.matches = {expected_occurrence_dates:['2026-12-01'],missing_transaction_dates:['2026-12-01'],
+    found_transactions:[{date:'2026-12-11',transaction_id:11}]};
+  expect((await monthView()).rows[0].status).toBe('Overdue');
+  item.matches.missing_transaction_dates = [];
+  item.matches.found_transactions.push({date:'2026-12-12',transaction_id:12});
+  expect((await monthView()).rows[0].status).toBe('Overdue');
+});

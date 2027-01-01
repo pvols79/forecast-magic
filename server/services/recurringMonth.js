@@ -60,8 +60,10 @@ export async function recurringMonth(lm, { accountKey, month }) {
       const originalCents = Math.round(o.amount * 100);
       const skipped = !review && edit?.skip && !actual;
       const expectedCents = skipped ? 0 : review || actual && edit?.skip ? originalCents : edit?.effectiveCents ?? originalCents;
+      const pending = tx?.type === 'pending' || (tx?.type === 'actual' && tx.balanceTreatment === 'unreflected' &&
+        ['manual','api'].includes(tx.lunchMoneySource?.toLowerCase()));
       const state = review ? 'Needs Review' : actual ?
-        (tx?.type === 'pending' ? 'Pending' : tx?.type === 'future' || actual.date > today ? 'Scheduled' :
+        (pending ? 'Pending' : tx?.type === 'future' || actual.date > today ? 'Scheduled' :
           tx?.type === 'actual' ? 'Posted' : 'Linked') :
         skipped ? 'Skipped' : date < today ? 'Overdue' : 'Upcoming';
       const future = actual && actual.date > today;

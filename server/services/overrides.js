@@ -60,6 +60,24 @@ export function linkPayments(item, rows, actuals, account) {
   const moved = rows.filter(r => r.date && !dates.some(d => d.date === r.originalDate && linked.has(d)))
     .map(row => ({ date: row.date, row }));
   const secondary = matchOccurrences(moved, payments.filter(p => !used.has(p)));
+  // LM can report the posting date instead of the scheduled date. After
+  // nearby and moved matches, pair only an unambiguous same-month remainder.
+  // Never use this fallback for a date LM explicitly lists as missing.
+  const missing = new Set(matches.missing_transaction_dates || matches.missing_dates_within_range || []);
+  const expected = new Set((matches.expected_occurrence_dates || matches.occurrences || []).map(x => x.date || x));
+  const settled = new Set([...secondary.keys()].map(o => o.row.originalDate));
+  const taken = new Set([...used, ...secondary.values()].map(p => String(p.transactionId)));
+  const unmatched = dates.filter(d => !linked.has(d) && !settled.has(d.date) && expected.has(d.date) && !missing.has(d.date));
+  for (const month of new Set(unmatched.map(d => d.date.slice(0,7)))) {
+    const due = unmatched.filter(d => d.date.startsWith(month));
+    if (due.length !== 1) continue;
+    const candidates = payments.filter(p => p.transactionId != null && !taken.has(String(p.transactionId)) &&
+      (p.recurringDate || p.date)?.startsWith(month));
+    if (candidates.length === 1) {
+      linked.set(due[0], candidates[0]);
+      taken.add(String(candidates[0].transactionId));
+    }
+  }
   return { dates, linked, secondary, moved, payments };
 }
 
