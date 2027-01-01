@@ -104,3 +104,11 @@ export const previewCarryoverReset = async id => (await api.post(`/funds/${id}/c
 export const confirmCarryoverReset = async preview => api.post(`/funds/${preview.fundId}/carryover-reset`, {
   confirmed: true, preview,
 });
+
+export const loadOverrides = async (accountKey, history = false) =>
+  (await api.get('/v2/overrides' + (history ? '/history' : ''), { params: { accountKey } })).data;
+export const changeOverride = async (action, payload) => {
+  const path = '/v2/overrides';
+  if (action === 'update') return (await api.put(path, payload)).data;
+  return (await api.post(path + (action === 'create' ? '' : '/' + action), payload)).data;
+};

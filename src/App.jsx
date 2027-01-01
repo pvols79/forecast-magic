@@ -1,3 +1,4 @@
+import Overrides from "./components/Overrides";
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Alert, Box, Button, Container, Flex, Heading, HStack, Icon, IconButton, Image,
@@ -335,10 +336,13 @@ function App() {
               <Button colorScheme={activePage === 'forecast' ? 'blue' : 'gray'} variant={activePage === 'forecast' ? 'solid' : 'ghost'} onClick={() => setActivePage('forecast')}>Forecast</Button>
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'detail' ? 'blue' : 'gray'} variant={activePage === 'detail' ? 'solid' : 'ghost'} onClick={() => setActivePage('detail')}>Forecast Detail</Button>}
               <Button colorScheme={activePage === 'funds' ? 'blue' : 'gray'} variant={activePage === 'funds' ? 'solid' : 'ghost'} onClick={() => setActivePage('funds')}>Funds</Button>
+              {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === "overrides" ? "blue" : "gray"} variant={activePage === "overrides" ? "solid" : "ghost"} onClick={() => setActivePage("overrides")}>Overrides</Button>}
               {isAdminView && authStatus?.isAdmin && <Button colorScheme={activePage === 'workflow' ? 'blue' : 'gray'} variant={activePage === 'workflow' ? 'solid' : 'ghost'} onClick={() => setActivePage('workflow')}>Admin Workflow</Button>}
             </HStack>}
             {selectedAccount && ['forecast', 'detail'].includes(activePage) && !loading && <ForecastConfidence onRefresh={handleGenerateProjection} key={selectedAccountId} account={selectedAccount} projection={projection?.forecastDetail} error={error} />}
-            {activePage === 'workflow' && isAdminView && authStatus?.isAdmin && selectedAccount ? (
+            {activePage === "overrides" && isAdminView && authStatus?.isAdmin && selectedAccount ? (
+              <Overrides key={selectedAccountId} account={selectedAccount} onChanged={handleGenerateProjection} />
+            ) : activePage === "workflow" && isAdminView && authStatus?.isAdmin && selectedAccount ? (
               <VStack key={selectedAccountId} spacing={4} w="100%" align="stretch">
                 <AdminWorkflow
                   accountKey={selectedAccountId}

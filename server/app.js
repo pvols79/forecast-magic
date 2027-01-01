@@ -1,3 +1,4 @@
+import { forecastRoutes } from './routes/forecastRoutes.js';
 import { installSecurity } from './security/routes.js';
 import { installOAuth } from './oauth/routes.js';
 import path from 'node:path';
@@ -37,8 +38,9 @@ export const createApp = () => {
   ));
   app.use('/api/settings', createSettingsRouter());
   app.use('/api/lunch-money', createLunchMoneyRouter());
+  app.use('/api/v2', forecastRoutes());
   app.use('/api/funds', createOperationalFundRouter());
-  app.use('/mcp/write', createMcpRouter(createFinancialAuditWriteMcpServer, requireMcpAuditWrite));
+  app.use('/mcp/write', createMcpRouter(createFinancialAuditWriteMcpServer, requireMcpAuditWrite, true));
   app.use('/mcp', createMcpRouter(undefined, readGuard));
 
   app.use('/api', (request, response) => response.status(404).json({ error: 'API endpoint not found.' }));

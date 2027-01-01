@@ -16,7 +16,7 @@ export function forecastStart(accountKey, start) {
     row.tracked && !row.absorbed && row.date < date ? row.date : date, start) : start;
 }
 
-export function forecastLedger(account, transactions, anchor, timezone, observedAt, start) {
+export function forecastLedger(account, transactions, anchor, timezone, observedAt, start, persist = true) {
   const current = anchor === getDateInTimezone(new Date(), timezone || 'UTC');
   if (!current || !account.key.startsWith('plaid:')) return { transactions, account };
   return withTransaction(db => {
@@ -33,7 +33,7 @@ export function forecastLedger(account, transactions, anchor, timezone, observed
     const { events, state } = observeLedger(account, transactions, anchor, previous, start);
     const older = snapshot && (snapshot.observed_at > observedAt ||
       Date.parse(previous.updated) > Date.parse(account.lastUpdated));
-    if (!older) db.prepare('INSERT OR REPLACE INTO forecast_snapshots(account_key,observed_at,state) VALUES(?,?,?)')
+    if (persist && !older) db.prepare('INSERT OR REPLACE INTO forecast_snapshots(account_key,observed_at,state) VALUES(?,?,?)')
       .run(account.key, observedAt, JSON.stringify(state));
     const saved = getForecastValidation(account.key);
     const validation = saved && { verifiedAt: saved.verifiedAt, workingBalanceCents: saved.workingBalanceCents };

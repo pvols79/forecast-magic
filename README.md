@@ -10,6 +10,8 @@ Forecast Magic is independent software and is not affiliated with, endorsed by, 
 
 ## Features
 
+See [recurring overrides and forecast tools](docs/forecast_overrides.md) for setup, permissions and scenario examples.
+
 - [Multi-user access with mandatory MFA and private household forecasts](docs/public-access.md)
 - Single-account cash-flow projection
 - Actual, pending, future-dated, and recurring Lunch Money activity

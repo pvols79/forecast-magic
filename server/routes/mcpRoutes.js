@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { requireMcpAuditRead } from '../auth.js';
@@ -11,12 +12,20 @@ const methodNotAllowed = (request, response) => response.status(405).json({
 
 export const createMcpRouter = (
   serverFactory = createFinancialAuditMcpServer,
-  tokenGuard = requireMcpAuditRead
+  tokenGuard = requireMcpAuditRead,
+  write = false
 ) => {
   const router = Router();
 
   router.post('/', tokenGuard, async (request, response) => {
-    const server = serverFactory({ proposeCheckpoint: request.proposeCheckpoint });
+    const enabled = (write ? process.env.FM_MCP_OVERRIDE_WRITE : process.env.FM_MCP_FORECAST_READ) === 'true';
+    const forecastActor = enabled ? {
+      id: createHash('sha256').update(request.headers.authorization || '').digest('hex'),
+      read: !write, write,
+      accounts: process.env.FM_MCP_ACCOUNTS?.split(',').map(s => s.trim()).filter(Boolean),
+    } : undefined;
+    if (!forecastActor?.accounts?.length && forecastActor) delete forecastActor.accounts;
+    const server = serverFactory({ proposeCheckpoint: request.proposeCheckpoint, forecastActor });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     try {
       await server.connect(transport);
