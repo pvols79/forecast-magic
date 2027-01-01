@@ -18,14 +18,11 @@ function Editor({ data, edit, close, run, busy }) {
   const [preview,setPreview] = useState(null);
   const eligible = data.eligible.filter(e => edit.id ? e.id === edit.id : !data.rows.some(r => r.id === e.id && r.status !== 'Reset'));
   const source = eligible.find(e => e.id === id);
-  const options = [...new Map([...eligible].sort((a,b) => b.originalDate.localeCompare(a.originalDate))
-    .map(e => [String(e.recurringId), e])).entries()]
-    .map(([key,e]) => {
-      const detail = e.description && e.description !== e.name.trim()
-        ? e.description
-        : money(e.originalCents) + ' · ' + dateText(e.originalDate);
-      return [key, e.name + ' · ' + detail];
-    })
+  const options = [...new Map(eligible.map(({ recurringId, name, description }) => {
+    const detail = description?.trim();
+    const label = detail && detail !== name.trim() ? name + " · " + detail : name;
+    return [String(recurringId), label];
+  })).entries()]
     .sort((a,b) => a[1].localeCompare(b[1]));
   const payload = source && { accountKey:source.accountKey, id, revision:source.revision, expectedCents:source.originalCents,
     skip, reason, date:skip || !date ? undefined : date,
