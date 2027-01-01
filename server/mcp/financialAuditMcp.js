@@ -1,3 +1,4 @@
+import { registerForecast } from './forecastMcp.js';
 import { LunchMoneyService } from '../services/lunchMoneyService.js';
 import { getForecastValidation, captureBaseline } from '../services/forecastValidationService.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -73,7 +74,7 @@ const checkpointSchema = z.object({ accountKey: z.string().regex(/^plaid:\d+$/),
       reason: z.string().trim().min(1).max(4000), confirmedReconciled: z.literal(true) });
 
 export const createFinancialAuditMcpServer = ({
-  proposeCheckpoint,
+  forecastActor, proposeCheckpoint,
   service = new FinancialAuditService(),
   settings = new SettingsRepository(),
   reader = new LunchMoneyReadService(),
@@ -82,8 +83,11 @@ export const createFinancialAuditMcpServer = ({
   const server = new McpServer({
     name: 'forecast-magic-financial-audit',
     version: '1.2.0',
-  }, { instructions: Object.values(reconciliationGuidance).join('\n') });
+  }, { instructions: forecastActor
+    ? 'Use get_forecast for ordinary questions. Pin its runId for details and scenarios. Use list_funds with full detail for configuration. Only start reconciliation on explicit request. Never treat an override as evidence.'
+    : Object.values(reconciliationGuidance).join('\n') });
 
+  registerForecast(server,forecastActor);
   if (proposeCheckpoint) server.registerTool('record_forecast_validation', {
     title: 'Request verified balance approval',
     description: 'After successful reconciliation, propose a local forecast opening before fund reservations. Include all LM transaction IDs with signed integer cents from startDate through the evidence day, including split children and outstanding commitments. Use verifiedFuture separately for bank-confirmed future LM rows already reflected in working cash. Return the review URL to the user. Nothing is saved until the admin confirms in Forecast Magic. Read back with get_forecast_validation before claiming success.',
@@ -233,10 +237,11 @@ export const createFinancialAuditMcpServer = ({
 
 // A separate endpoint/key exposes only explicit clearance actions. The normal
 // audit connector never receives mutation tools or write credentials.
-export const createFinancialAuditWriteMcpServer = ({ lunchMoney = new LunchMoneyService(), clearances = new AuditClearanceService() } = {}) => {
+export const createFinancialAuditWriteMcpServer = ({ forecastActor, lunchMoney = new LunchMoneyService(), clearances = new AuditClearanceService() } = {}) => {
   const server = new McpServer({ name: 'forecast-magic-clearance-write', version: '1.0.0' }, {
     instructions: 'Only record or revoke a verified clearance when explicitly requested by the user. Verify fresh LM identity and bank evidence. Never clear recent import delays automatically. These operations change local audit settlement only. Only save a forecast baseline after successful authorized reconciliation. LM stays unchanged.',
   });
+  registerForecast(server,forecastActor);
   server.registerTool('record_forecast_validation', {
     description: 'Establish the forecast opening from a passed bank reconciliation before fund reservations. Include all LM [string ID, signed integer cents] pairs from startDate through the evidence day including individual split children and outstanding commitments. Use verifiedFuture separately for bank-confirmed future LM rows already reflected in working cash. Server checks the live register.',
     inputSchema: checkpointSchema,
